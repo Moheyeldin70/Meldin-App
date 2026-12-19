@@ -122,7 +122,7 @@ internal fun formatSignInFailureMessage(
     val actualSha1 = actualSha1Override ?: getAppSigningSha1(context)
 
     if (actualSha1 != null && !actualSha1.equals(EXPECTED_DEBUG_SHA1, ignoreCase = true)) {
-        return "$raw\n\nSigning SHA-1 mismatch for ${context.packageName}:\n• This APK SHA-1: $actualSha1\n• Registered Firebase SHA-1: $EXPECTED_DEBUG_SHA1\nEnsure debug.keystore.base64 is in your repository (or add $actualSha1 in Firebase Console -> Project settings -> Your apps) and rebuild."
+        return "$raw\n\nSigning SHA-1 mismatch for ${context.packageName}:\n• This APK SHA-1: $actualSha1\n• Registered Firebase SHA-1: $EXPECTED_DEBUG_SHA1\nSet the DEBUG_KEYSTORE_BASE64 GitHub secret (from debug.keystore.base64) or add $actualSha1 in Firebase Console -> Project settings -> Your apps and rebuild."
     }
 
     val shaNote = actualSha1 ?: "unavailable"

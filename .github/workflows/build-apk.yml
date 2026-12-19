@@ -47,18 +47,38 @@ jobs:
 
       - name: Prepare debug keystore, env, and Firebase config
         env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "Using DEBUG_KEYSTORE_BASE64 GitHub secret for debug signing."
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+          elif [ -f debug.keystore.base64 ]; then
+            echo "Using repository debug.keystore.base64 for debug signing."
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
           else
-            echo "::warning::debug.keystore.base64 not found; generating a temporary debug.keystore. Google Sign-In may fail unless this SHA-1 is registered in Firebase."
+            echo "::warning::Neither DEBUG_KEYSTORE_BASE64 secret nor debug.keystore.base64 found; generating a temporary debug.keystore. Google Sign-In will fail unless this SHA-1 is registered in Firebase."
             keytool -genkey -v -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
+          if ! DEBUG_FP=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>&1 | grep -E "SHA1:|SHA256:"); then
+            echo "::error::Failed to read debug.keystore (alias androiddebugkey, password android). Verify DEBUG_KEYSTORE_BASE64 is the exact base64 contents of debug.keystore.base64."
+            exit 1
+          fi
+          echo "$DEBUG_FP"
+          EXPECTED_SHA1="B4:46:DA:DC:29:93:E4:56:C1:A4:71:37:39:80:7E:96:0E:9D:55:4D"
+          {
+            echo "### Debug APK Signing Fingerprints"
+            echo '```'
+            echo "$DEBUG_FP"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if ! echo "$DEBUG_FP" | grep -qi "$EXPECTED_SHA1"; then
+            echo "::warning::Debug APK SHA-1 does NOT match registered Firebase SHA-1 ($EXPECTED_SHA1). Set DEBUG_KEYSTORE_BASE64 secret or add the SHA-1 above in Firebase Console."
+            echo "Warning: Debug SHA-1 does not match registered Firebase SHA-1 ($EXPECTED_SHA1)." >> "$GITHUB_STEP_SUMMARY"
+          fi
           [ -f .env ] || cp .env.example .env
           if [ ! -f app/google-services.json ]; then
             if [ -n "$GOOGLE_SERVICES_JSON" ]; then
@@ -97,7 +117,16 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
+            REL_FP=$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload 2>&1 | grep -E "SHA1:|SHA256:" || true)
+            echo "$REL_FP"
+            {
+              echo "### Release APK Signing Fingerprints"
+              echo '```'
+              echo "$REL_FP"
+              echo '```'
+              echo "Note: Register this release SHA-1 in Firebase Console for Google Sign-In on Meldin-release.apk."
+            } >> "$GITHUB_STEP_SUMMARY"
             gradle :app:assembleRelease --no-daemon
             REL_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
             test -n "$REL_APK"
