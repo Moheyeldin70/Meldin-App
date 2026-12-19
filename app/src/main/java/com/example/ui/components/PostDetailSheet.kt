@@ -22,16 +22,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbDownOffAlt
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.ThumbUpOffAlt
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,12 +71,15 @@ import com.example.localization.LocalMeldinStrings
 fun PostDetailDialog(
     post: Post,
     isLiked: Boolean,
+    isDisliked: Boolean = false,
     isSaved: Boolean,
     commentsState: UiState<List<Comment>>,
     currentUserId: String,
     isAdmin: Boolean,
     onToggleLike: () -> Unit,
+    onToggleDislike: () -> Unit = {},
     onToggleSave: () -> Unit,
+    onSharePost: () -> Unit = {},
     onAddComment: (String) -> Unit,
     onDeleteComment: (String) -> Unit,
     onDismiss: () -> Unit
@@ -118,21 +126,11 @@ fun PostDetailDialog(
                         Row {
                             IconButton(
                                 onClick = {
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, post.title)
-                                        putExtra(
-                                            Intent.EXTRA_TEXT,
-                                            "${post.title}\n${post.description}\n${post.mediaUrl}".trim()
-                                        )
-                                    }
-                                    runCatching {
-                                        context.startActivity(Intent.createChooser(shareIntent, post.title))
-                                    }
+                                    sharePostContent(context, post, onSharePost)
                                 },
                                 modifier = Modifier.testTag("share_post_button")
                             ) {
-                                Icon(Icons.Filled.Share, contentDescription = "Share")
+                                Icon(Icons.Filled.Share, contentDescription = strings.share)
                             }
                             IconButton(
                                 onClick = onToggleSave,
@@ -302,19 +300,37 @@ fun PostDetailDialog(
 
                         Spacer(Modifier.height(8.dp))
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = post.authorName.ifBlank { strings.verifiedPublisher },
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Icon(
-                                imageVector = Icons.Filled.Verified,
-                                contentDescription = strings.verifiedPublisher,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = post.authorName.ifBlank { strings.verifiedPublisher },
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                VerifiedBadgeIcon(
+                                    contentDescription = strings.verifiedPublisher,
+                                    size = 18.dp
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Filled.Visibility,
+                                    contentDescription = strings.views,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "${formatCount(post.viewsCount)} ${strings.views}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
 
                         if (post.description.isNotBlank()) {
@@ -339,60 +355,70 @@ fun PostDetailDialog(
 
                         Spacer(Modifier.height(18.dp))
 
-                        // Engagement Bar
+                        val liveCommentsCount = if (commentsState is UiState.Success) {
+                            commentsState.data.size.toLong()
+                        } else {
+                            post.commentsCount
+                        }
+
+                        // Full Authentic Engagement Bar (Like, Dislike, Comments, Share, Save)
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                onClick = onToggleLike,
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isLiked) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier.testTag("detail_like_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                        contentDescription = strings.like,
-                                        tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = "${post.likesCount}",
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                onClick = onToggleSave,
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isSaved) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainer
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                        contentDescription = strings.save,
-                                        tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = if (isSaved) strings.saved else strings.save,
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-                            }
+                            DetailActionPill(
+                                icon = if (isLiked) Icons.Filled.ThumbUp else Icons.Filled.ThumbUpOffAlt,
+                                label = "${formatCount(post.likesCount)} ${strings.like}",
+                                contentDescription = strings.like,
+                                active = isLiked,
+                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                activeContentColor = MaterialTheme.colorScheme.primary,
+                                testTag = "detail_like_button",
+                                onClick = onToggleLike
+                            )
+                            DetailActionPill(
+                                icon = if (isDisliked) Icons.Filled.ThumbDown else Icons.Filled.ThumbDownOffAlt,
+                                label = "${formatCount(post.dislikesCount)} ${strings.dislike}",
+                                contentDescription = strings.dislike,
+                                active = isDisliked,
+                                activeContainerColor = MaterialTheme.colorScheme.errorContainer,
+                                activeContentColor = MaterialTheme.colorScheme.error,
+                                testTag = "detail_dislike_button",
+                                onClick = onToggleDislike
+                            )
+                            DetailActionPill(
+                                icon = Icons.Filled.Bookmark.takeIf { isSaved } ?: Icons.Filled.BookmarkBorder,
+                                label = "${formatCount(post.savesCount)} ${if (isSaved) strings.saved else strings.save}",
+                                contentDescription = if (isSaved) strings.saved else strings.save,
+                                active = isSaved,
+                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                activeContentColor = MaterialTheme.colorScheme.primary,
+                                testTag = "detail_save_pill",
+                                onClick = onToggleSave
+                            )
+                            DetailActionPill(
+                                icon = Icons.Filled.Share,
+                                label = "${formatCount(post.sharesCount)} ${strings.share}",
+                                contentDescription = strings.share,
+                                active = false,
+                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                activeContentColor = MaterialTheme.colorScheme.primary,
+                                testTag = "detail_share_pill",
+                                onClick = { sharePostContent(context, post, onSharePost) }
+                            )
+                            DetailActionPill(
+                                icon = Icons.Filled.ChatBubbleOutline,
+                                label = "${formatCount(liveCommentsCount)}",
+                                contentDescription = strings.comments,
+                                active = false,
+                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                activeContentColor = MaterialTheme.colorScheme.primary,
+                                testTag = "detail_comments_pill",
+                                onClick = {}
+                            )
                         }
 
                         Spacer(Modifier.height(22.dp))
@@ -400,7 +426,7 @@ fun PostDetailDialog(
                         Spacer(Modifier.height(14.dp))
 
                         Text(
-                            text = "${strings.comments} (${post.commentsCount})",
+                            text = "${strings.comments} (${formatCount(liveCommentsCount)})",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onBackground
                         )
@@ -444,6 +470,7 @@ fun PostDetailDialog(
                             items(commentsState.data, key = { it.id }) { comment ->
                                 CommentItemRow(
                                     comment = comment,
+                                    isVerifiedPublisher = isMeldinAuthor(comment.authorName, comment.userId, post.authorId),
                                     canDelete = comment.userId == currentUserId || isAdmin,
                                     onDelete = { onDeleteComment(comment.id) }
                                 )
@@ -457,11 +484,55 @@ fun PostDetailDialog(
 }
 
 @Composable
+private fun DetailActionPill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    contentDescription: String,
+    active: Boolean,
+    activeContainerColor: androidx.compose.ui.graphics.Color,
+    activeContentColor: androidx.compose.ui.graphics.Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (active) activeContainerColor else MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .height(48.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (active) activeContentColor else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (active) activeContentColor else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 private fun CommentItemRow(
     comment: Comment,
+    isVerifiedPublisher: Boolean,
     canDelete: Boolean,
     onDelete: () -> Unit
 ) {
+    val strings = LocalMeldinStrings.current
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
@@ -488,11 +559,22 @@ private fun CommentItemRow(
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = comment.authorName,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = comment.authorName,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (isVerifiedPublisher) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (isVerifiedPublisher) {
+                        Spacer(Modifier.width(4.dp))
+                        VerifiedBadgeIcon(
+                            contentDescription = strings.verifiedPublisher,
+                            size = 15.dp
+                        )
+                    }
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = comment.text,
@@ -503,11 +585,11 @@ private fun CommentItemRow(
             if (canDelete) {
                 IconButton(
                     onClick = onDelete,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Delete",
+                        contentDescription = strings.delete,
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(18.dp)
                     )

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SmartDisplay
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,11 +59,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.data.model.ContentType
+import com.example.data.model.Post
 import com.example.localization.LocalMeldinStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -454,3 +457,68 @@ fun formatDuration(seconds: Long): String {
     val secs = seconds % 60
     return "%d:%02d".format(mins, secs)
 }
+
+fun formatCount(count: Long): String {
+    val safe = count.coerceAtLeast(0L)
+    return when {
+        safe >= 1_000_000L -> {
+            val value = safe / 100_000L
+            if (value % 10L == 0L) "${value / 10L}M" else "${value / 10L}.${value % 10L}M"
+        }
+        safe >= 1_000L -> {
+            val value = safe / 100L
+            if (value % 10L == 0L) "${value / 10L}K" else "${value / 10L}.${value % 10L}K"
+        }
+        else -> safe.toString()
+    }
+}
+
+fun isMeldinAuthor(name: String, authorId: String = "", postAuthorId: String = ""): Boolean {
+    if (postAuthorId.isNotBlank() && authorId == postAuthorId) return true
+    return name.contains("meldin", ignoreCase = true) || name.contains("ميلدين")
+}
+
+@Composable
+fun VerifiedBadgeIcon(
+    contentDescription: String? = null,
+    size: Dp = 16.dp,
+    modifier: Modifier = Modifier
+) {
+    Icon(
+        imageVector = Icons.Filled.Verified,
+        contentDescription = contentDescription,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = modifier.size(size)
+    )
+}
+
+fun sharePostContent(
+    context: Context,
+    post: Post,
+    onShared: () -> Unit
+) {
+    val shareText = buildString {
+        append(post.title)
+        if (post.description.isNotBlank()) {
+            append("\n")
+            append(post.description)
+        }
+        if (post.mediaUrl.startsWith("http")) {
+            append("\n")
+            append(post.mediaUrl)
+        }
+        append("\n— Meldin")
+    }.trim()
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, post.title)
+        putExtra(Intent.EXTRA_TEXT, shareText)
+    }
+    val launched = runCatching {
+        context.startActivity(Intent.createChooser(shareIntent, post.title))
+    }.isSuccess
+    if (launched) {
+        onShared()
+    }
+}
+

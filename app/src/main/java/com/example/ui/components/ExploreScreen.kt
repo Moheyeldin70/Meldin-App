@@ -38,14 +38,18 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartDisplay
-import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbDownOffAlt
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.ThumbUpOffAlt
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -70,6 +74,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -87,17 +92,23 @@ fun ContentFeedScreen(
     contentType: ContentType,
     postsState: UiState<List<Post>>,
     savedPostIds: Set<String>,
+    likedPostIds: Set<String> = emptySet(),
+    dislikedPostIds: Set<String> = emptySet(),
     searchQuery: String,
     selectedCategory: String?,
     onSearchQueryChange: (String) -> Unit,
     onSelectCategory: (String?) -> Unit,
     onOpenPost: (Post) -> Unit,
     onToggleSave: (Post, Boolean) -> Unit,
+    onToggleLike: (Post) -> Unit = {},
+    onToggleDislike: (Post) -> Unit = {},
+    onSharePost: (Post) -> Unit = {},
     onNavigateToPrivateStudio: () -> Unit,
     onOpenAccount: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalMeldinStrings.current
+    val context = LocalContext.current
     var showSearchBar by remember { mutableStateOf(false) }
 
     val screenTitle = when (contentType) {
@@ -138,11 +149,18 @@ fun ContentFeedScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = strings.appName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = strings.appName,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        VerifiedBadgeIcon(
+                            contentDescription = strings.verifiedPublisher,
+                            size = 13.dp
+                        )
+                    }
                 }
             }
 
@@ -285,14 +303,24 @@ fun ContentFeedScreen(
                             ContentType.LONG_VIDEO -> LongVideoFeed(
                                 posts = posts,
                                 savedIds = savedPostIds,
+                                likedIds = likedPostIds,
+                                dislikedIds = dislikedPostIds,
                                 onOpenPost = onOpenPost,
-                                onToggleSave = onToggleSave
+                                onToggleSave = onToggleSave,
+                                onToggleLike = onToggleLike,
+                                onToggleDislike = onToggleDislike,
+                                onSharePost = { post -> sharePostContent(context, post) { onSharePost(post) } }
                             )
                             ContentType.SHORT_VIDEO -> ShortVideoReelFeed(
                                 posts = posts,
                                 savedIds = savedPostIds,
+                                likedIds = likedPostIds,
+                                dislikedIds = dislikedPostIds,
                                 onOpenPost = onOpenPost,
-                                onToggleSave = onToggleSave
+                                onToggleSave = onToggleSave,
+                                onToggleLike = onToggleLike,
+                                onToggleDislike = onToggleDislike,
+                                onSharePost = { post -> sharePostContent(context, post) { onSharePost(post) } }
                             )
                             ContentType.IMAGE -> ImageGalleryFeed(
                                 posts = posts,
@@ -303,8 +331,13 @@ fun ContentFeedScreen(
                             ContentType.ARTICLE -> ArticleEditorialFeed(
                                 posts = posts,
                                 savedIds = savedPostIds,
+                                likedIds = likedPostIds,
+                                dislikedIds = dislikedPostIds,
                                 onOpenPost = onOpenPost,
-                                onToggleSave = onToggleSave
+                                onToggleSave = onToggleSave,
+                                onToggleLike = onToggleLike,
+                                onToggleDislike = onToggleDislike,
+                                onSharePost = { post -> sharePostContent(context, post) { onSharePost(post) } }
                             )
                         }
                     }
@@ -318,8 +351,13 @@ fun ContentFeedScreen(
 private fun LongVideoFeed(
     posts: List<Post>,
     savedIds: Set<String>,
+    likedIds: Set<String>,
+    dislikedIds: Set<String>,
     onOpenPost: (Post) -> Unit,
-    onToggleSave: (Post, Boolean) -> Unit
+    onToggleSave: (Post, Boolean) -> Unit,
+    onToggleLike: (Post) -> Unit,
+    onToggleDislike: (Post) -> Unit,
+    onSharePost: (Post) -> Unit
 ) {
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -328,6 +366,8 @@ private fun LongVideoFeed(
     ) {
         items(posts, key = { it.id }) { post ->
             val isSaved = post.id in savedIds
+            val isLiked = post.id in likedIds
+            val isDisliked = post.id in dislikedIds
             Card(
                 onClick = { onOpenPost(post) },
                 shape = RoundedCornerShape(20.dp),
@@ -415,6 +455,12 @@ private fun LongVideoFeed(
                         PostCardFooter(
                             post = post,
                             isSaved = isSaved,
+                            isLiked = isLiked,
+                            isDisliked = isDisliked,
+                            onToggleLike = { onToggleLike(post) },
+                            onToggleDislike = { onToggleDislike(post) },
+                            onOpenComments = { onOpenPost(post) },
+                            onShare = { onSharePost(post) },
                             onToggleSave = { onToggleSave(post, isSaved) }
                         )
                     }
@@ -428,8 +474,13 @@ private fun LongVideoFeed(
 private fun ShortVideoReelFeed(
     posts: List<Post>,
     savedIds: Set<String>,
+    likedIds: Set<String>,
+    dislikedIds: Set<String>,
     onOpenPost: (Post) -> Unit,
-    onToggleSave: (Post, Boolean) -> Unit
+    onToggleSave: (Post, Boolean) -> Unit,
+    onToggleLike: (Post) -> Unit,
+    onToggleDislike: (Post) -> Unit,
+    onSharePost: (Post) -> Unit
 ) {
     val strings = LocalMeldinStrings.current
     val pagerState = rememberPagerState(pageCount = { posts.size })
@@ -442,6 +493,8 @@ private fun ShortVideoReelFeed(
     ) { page ->
         val post = posts[page]
         val isSaved = post.id in savedIds
+        val isLiked = post.id in likedIds
+        val isDisliked = post.id in dislikedIds
 
         Card(
             onClick = { onOpenPost(post) },
@@ -493,50 +546,99 @@ private fun ShortVideoReelFeed(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 14.dp, bottom = 24.dp),
+                        .padding(end = 10.dp, bottom = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ReelRailMetric(
-                        icon = Icons.Filled.FavoriteBorder,
-                        label = "${post.likesCount}"
+                    ReelRailActionButton(
+                        icon = if (isLiked) Icons.Filled.ThumbUp else Icons.Filled.ThumbUpOffAlt,
+                        label = formatCount(post.likesCount),
+                        contentDescription = strings.like,
+                        active = isLiked,
+                        onClick = { onToggleLike(post) }
                     )
-                    ReelRailMetric(
+                    ReelRailActionButton(
+                        icon = if (isDisliked) Icons.Filled.ThumbDown else Icons.Filled.ThumbDownOffAlt,
+                        label = formatCount(post.dislikesCount),
+                        contentDescription = strings.dislike,
+                        active = isDisliked,
+                        activeTint = MaterialTheme.colorScheme.error,
+                        onClick = { onToggleDislike(post) }
+                    )
+                    ReelRailActionButton(
                         icon = Icons.Filled.ChatBubbleOutline,
-                        label = "${post.commentsCount}"
+                        label = formatCount(post.commentsCount),
+                        contentDescription = strings.comments,
+                        active = false,
+                        onClick = { onOpenPost(post) }
                     )
-                    IconButton(
-                        onClick = { onToggleSave(post, isSaved) },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f))
-                    ) {
-                        Icon(
-                            imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                            contentDescription = strings.save,
-                            tint = if (isSaved) MaterialTheme.colorScheme.primary else Color.White
-                        )
-                    }
+                    ReelRailActionButton(
+                        icon = Icons.Filled.Share,
+                        label = formatCount(post.sharesCount),
+                        contentDescription = strings.share,
+                        active = false,
+                        onClick = { onSharePost(post) }
+                    )
+                    ReelRailActionButton(
+                        icon = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                        label = formatCount(post.savesCount),
+                        contentDescription = if (isSaved) strings.saved else strings.save,
+                        active = isSaved,
+                        onClick = { onToggleSave(post, isSaved) }
+                    )
                 }
 
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 18.dp, end = 80.dp, bottom = 22.dp)
+                        .padding(start = 18.dp, end = 82.dp, bottom = 22.dp)
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(8.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = post.category,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = post.category,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.Visibility,
+                                contentDescription = strings.views,
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = formatCount(post.viewsCount),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = post.authorName.ifBlank { strings.verifiedPublisher },
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        VerifiedBadgeIcon(
+                            contentDescription = strings.verifiedPublisher,
+                            size = 15.dp
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = post.title,
                         style = MaterialTheme.typography.titleLarge,
@@ -561,21 +663,30 @@ private fun ShortVideoReelFeed(
 }
 
 @Composable
-private fun ReelRailMetric(
+private fun ReelRailActionButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String
+    label: String,
+    contentDescription: String,
+    active: Boolean,
+    activeTint: Color = MaterialTheme.colorScheme.primary,
+    onClick: () -> Unit
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Surface(
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.45f),
-            modifier = Modifier.size(44.dp)
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.45f))
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (active) activeTint else Color.White,
+                modifier = Modifier.size(22.dp)
+            )
         }
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(1.dp))
         Text(text = label, style = MaterialTheme.typography.labelSmall, color = Color.White)
     }
 }
@@ -650,6 +761,29 @@ private fun ImageGalleryFeed(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = post.authorName.ifBlank { "Meldin" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            VerifiedBadgeIcon(size = 13.dp)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MicroMetric(Icons.Filled.Visibility, formatCount(post.viewsCount))
+                            MicroMetric(Icons.Filled.ThumbUpOffAlt, formatCount(post.likesCount))
+                            MicroMetric(Icons.Filled.ThumbDownOffAlt, formatCount(post.dislikesCount))
+                            MicroMetric(Icons.Filled.ChatBubbleOutline, formatCount(post.commentsCount))
+                        }
                     }
                 }
             }
@@ -661,8 +795,13 @@ private fun ImageGalleryFeed(
 private fun ArticleEditorialFeed(
     posts: List<Post>,
     savedIds: Set<String>,
+    likedIds: Set<String>,
+    dislikedIds: Set<String>,
     onOpenPost: (Post) -> Unit,
-    onToggleSave: (Post, Boolean) -> Unit
+    onToggleSave: (Post, Boolean) -> Unit,
+    onToggleLike: (Post) -> Unit,
+    onToggleDislike: (Post) -> Unit,
+    onSharePost: (Post) -> Unit
 ) {
     val strings = LocalMeldinStrings.current
     LazyColumn(
@@ -672,6 +811,8 @@ private fun ArticleEditorialFeed(
     ) {
         items(posts, key = { it.id }) { post ->
             val isSaved = post.id in savedIds
+            val isLiked = post.id in likedIds
+            val isDisliked = post.id in dislikedIds
             val wordCount = post.bodyText.split(Regex("\\s+")).count { it.isNotBlank() }
             val readMins = ((wordCount / 180) + 1).coerceAtLeast(1)
 
@@ -745,6 +886,12 @@ private fun ArticleEditorialFeed(
                     PostCardFooter(
                         post = post,
                         isSaved = isSaved,
+                        isLiked = isLiked,
+                        isDisliked = isDisliked,
+                        onToggleLike = { onToggleLike(post) },
+                        onToggleDislike = { onToggleDislike(post) },
+                        onOpenComments = { onOpenPost(post) },
+                        onShare = { onSharePost(post) },
                         onToggleSave = { onToggleSave(post, isSaved) }
                     )
                 }
@@ -757,65 +904,159 @@ private fun ArticleEditorialFeed(
 private fun PostCardFooter(
     post: Post,
     isSaved: Boolean,
+    isLiked: Boolean,
+    isDisliked: Boolean,
+    onToggleLike: () -> Unit,
+    onToggleDislike: () -> Unit,
+    onOpenComments: () -> Unit,
+    onShare: () -> Unit,
     onToggleSave: () -> Unit
 ) {
     val strings = LocalMeldinStrings.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = post.authorName.ifBlank { strings.verifiedPublisher },
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.width(4.dp))
-            Icon(
-                imageVector = Icons.Filled.Verified,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(Modifier.width(12.dp))
-            Icon(
-                imageVector = Icons.Filled.FavoriteBorder,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp)
-            )
-            Spacer(Modifier.width(3.dp))
-            Text(
-                text = "${post.likesCount}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.width(10.dp))
-            Icon(
-                imageVector = Icons.Filled.ChatBubbleOutline,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp)
-            )
-            Spacer(Modifier.width(3.dp))
-            Text(
-                text = "${post.commentsCount}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Publisher + Verified Orange Badge + Views
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Text(
+                    text = post.authorName.ifBlank { strings.verifiedPublisher },
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Spacer(Modifier.width(4.dp))
+                VerifiedBadgeIcon(
+                    contentDescription = strings.verifiedPublisher,
+                    size = 15.dp
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Filled.Visibility,
+                    contentDescription = strings.views,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "${formatCount(post.viewsCount)} ${strings.views}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
-        IconButton(
-            onClick = onToggleSave,
-            modifier = Modifier.size(40.dp)
+        // Authentic Engagement Row: Like, Dislike, Comments, Share, Save (all with real counts)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(
-                imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+            EngagementCountChip(
+                icon = if (isLiked) Icons.Filled.ThumbUp else Icons.Filled.ThumbUpOffAlt,
+                countText = formatCount(post.likesCount),
+                contentDescription = strings.like,
+                active = isLiked,
+                activeColor = MaterialTheme.colorScheme.primary,
+                onClick = onToggleLike
+            )
+            EngagementCountChip(
+                icon = if (isDisliked) Icons.Filled.ThumbDown else Icons.Filled.ThumbDownOffAlt,
+                countText = formatCount(post.dislikesCount),
+                contentDescription = strings.dislike,
+                active = isDisliked,
+                activeColor = MaterialTheme.colorScheme.error,
+                onClick = onToggleDislike
+            )
+            EngagementCountChip(
+                icon = Icons.Filled.ChatBubbleOutline,
+                countText = formatCount(post.commentsCount),
+                contentDescription = strings.comments,
+                active = false,
+                activeColor = MaterialTheme.colorScheme.primary,
+                onClick = onOpenComments
+            )
+            EngagementCountChip(
+                icon = Icons.Filled.Share,
+                countText = formatCount(post.sharesCount),
+                contentDescription = strings.share,
+                active = false,
+                activeColor = MaterialTheme.colorScheme.primary,
+                onClick = onShare
+            )
+            EngagementCountChip(
+                icon = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                countText = formatCount(post.savesCount),
                 contentDescription = if (isSaved) strings.saved else strings.save,
-                tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                active = isSaved,
+                activeColor = MaterialTheme.colorScheme.primary,
+                onClick = onToggleSave
             )
         }
+    }
+}
+
+@Composable
+private fun EngagementCountChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    countText: String,
+    contentDescription: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (active) activeColor.copy(alpha = 0.14f) else Color.Transparent,
+        modifier = Modifier.height(48.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (active) activeColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = countText,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (active) activeColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun MicroMetric(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    countText: String
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(12.dp)
+        )
+        Text(
+            text = countText,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
     }
 }
 

@@ -8,8 +8,8 @@ const fs = require("node:fs");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
-const ADMIN_UID = "admin_mohey";
-const ADMIN_EMAIL = "moheyeldinemad9@gmail.com";
+const ADMIN_UID = "admin_meldin";
+const ADMIN_EMAIL = "contact.meldin@gmail.com";
 const ALICE_UID = "alice_123";
 const BOB_UID = "bob_456";
 
@@ -91,6 +91,40 @@ test("Email spoofing with unverified admin email is rejected", async () => {
       createdAt: pastDate(),
       updatedAt: pastDate(),
     })
+  );
+});
+
+test("Former admin email and /admins doc fallback cannot access admin actions", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("admins").doc("old_admin_uid").set({
+      uid: "old_admin_uid",
+    });
+  });
+
+  const oldAdminDb = testEnv
+    .authenticatedContext("old_admin_uid", {
+      email: "moheyeldinemad9@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+
+  await assertFails(
+    oldAdminDb.collection("posts").doc("post_old_admin").set({
+      authorId: "old_admin_uid",
+      authorName: "Old Admin",
+      type: "ARTICLE",
+      title: "Should Be Rejected",
+      description: "No longer admin",
+      category: "News",
+      likesCount: 0,
+      commentsCount: 0,
+      createdAt: pastDate(),
+      updatedAt: pastDate(),
+    })
+  );
+
+  await assertFails(
+    oldAdminDb.collection("admins").doc("old_admin_uid").get()
   );
 });
 
@@ -440,3 +474,100 @@ test("Likes and private_settings enforce strict owner access and schema validati
       .get()
   );
 });
+
+test("Dislikes, savesCount, sharesCount, and unique views enforce strict bounds and owner isolation", async () => {
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const t0 = pastDate(5000);
+
+  await assertSucceeds(
+    adminDb.collection("posts").doc("post_eng").set({
+      authorId: ADMIN_UID,
+      authorName: "Meldin Official",
+      type: "LONG_VIDEO",
+      title: "Engagement Test",
+      description: "Testing real metrics",
+      category: "Design",
+      likesCount: 0,
+      dislikesCount: 0,
+      savesCount: 0,
+      sharesCount: 0,
+      viewsCount: 0,
+      commentsCount: 0,
+      createdAt: t0,
+      updatedAt: t0,
+    })
+  );
+
+  // Alice dislikes post_eng
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_eng").collection("dislikes").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      createdAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_eng").update({
+      dislikesCount: 1,
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Bob cannot delete Alice's dislike
+  await assertFails(
+    bobDb.collection("posts").doc("post_eng").collection("dislikes").doc(ALICE_UID).delete()
+  );
+
+  // Switching from Dislike -> Like updates both counters atomically by 1
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_eng").update({
+      likesCount: 1,
+      dislikesCount: 0,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Reject counter jumps and decrementing views
+  await assertFails(
+    aliceDb.collection("posts").doc("post_eng").update({
+      dislikesCount: 10,
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("posts").doc("post_eng").update({
+      sharesCount: 5,
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_eng").collection("views").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      createdAt: pastDate(1400),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_eng").update({
+      viewsCount: 1,
+      savesCount: 1,
+      sharesCount: 1,
+      updatedAt: pastDate(1400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("posts").doc("post_eng").collection("views").doc(ALICE_UID).delete()
+  );
+  await assertFails(
+    aliceDb.collection("posts").doc("post_eng").update({
+      viewsCount: 0,
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+

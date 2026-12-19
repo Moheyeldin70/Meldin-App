@@ -67,6 +67,13 @@ class MeldinViewModel(
     private val _activePostId = MutableStateFlow<String?>(null)
     val activePostId: StateFlow<String?> = _activePostId.asStateFlow()
 
+    // Lightweight per-session cache of reacted post IDs for instant feed feedback
+    private val _userLikedPostIds = MutableStateFlow<Set<String>>(emptySet())
+    val userLikedPostIds: StateFlow<Set<String>> = _userLikedPostIds.asStateFlow()
+
+    private val _userDislikedPostIds = MutableStateFlow<Set<String>>(emptySet())
+    val userDislikedPostIds: StateFlow<Set<String>> = _userDislikedPostIds.asStateFlow()
+
     init {
         viewModelScope.launch {
             _isAdmin.value = repository.checkIsAdmin(currentUserId, currentUserEmail, isEmailVerified)
@@ -169,6 +176,35 @@ class MeldinViewModel(
                 flowOf(false)
             } else {
                 repository.observeIsPostLiked(postId, currentUserId)
+                    .map { liked ->
+                        _userLikedPostIds.value = if (liked) _userLikedPostIds.value + postId else _userLikedPostIds.value - postId
+                        liked
+                    }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(false)
+                    }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = false
+        )
+
+    val isActivePostDisliked: StateFlow<Boolean> = _activePostId
+        .flatMapLatest { postId ->
+            if (postId.isNullOrBlank()) {
+                flowOf(false)
+            } else {
+                repository.observeIsPostDisliked(postId, currentUserId)
+                    .map { disliked ->
+                        _userDislikedPostIds.value = if (disliked) _userDislikedPostIds.value + postId else _userDislikedPostIds.value - postId
+                        disliked
+                    }
                     .catch { error ->
                         val firestoreError = generateSequence(error) { it.cause }
                             .filterIsInstance<FirebaseFirestoreException>()
@@ -199,6 +235,9 @@ class MeldinViewModel(
 
     fun openPost(postId: String) {
         _activePostId.value = postId
+        viewModelScope.launch {
+            repository.recordUniqueView(postId)
+        }
     }
 
     fun closePost() {
@@ -221,14 +260,43 @@ class MeldinViewModel(
         }
     }
 
+    fun toggleLikePost(postId: String) {
+        viewModelScope.launch {
+            val res = repository.toggleLike(postId)
+            res.onSuccess { (liked, disliked) ->
+                _userLikedPostIds.value = if (liked) _userLikedPostIds.value + postId else _userLikedPostIds.value - postId
+                _userDislikedPostIds.value = if (disliked) _userDislikedPostIds.value + postId else _userDislikedPostIds.value - postId
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to update like"
+            }
+        }
+    }
+
+    fun toggleDislikePost(postId: String) {
+        viewModelScope.launch {
+            val res = repository.toggleDislike(postId)
+            res.onSuccess { (liked, disliked) ->
+                _userLikedPostIds.value = if (liked) _userLikedPostIds.value + postId else _userLikedPostIds.value - postId
+                _userDislikedPostIds.value = if (disliked) _userDislikedPostIds.value + postId else _userDislikedPostIds.value - postId
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to update dislike"
+            }
+        }
+    }
+
     fun toggleLikeActivePost() {
         val postId = _activePostId.value ?: return
-        val currentlyLiked = isActivePostLiked.value
+        toggleLikePost(postId)
+    }
+
+    fun toggleDislikeActivePost() {
+        val postId = _activePostId.value ?: return
+        toggleDislikePost(postId)
+    }
+
+    fun recordShare(postId: String) {
         viewModelScope.launch {
-            val res = repository.toggleLike(postId, currentlyLiked)
-            if (res.isFailure) {
-                _actionMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to update like"
-            }
+            repository.recordShare(postId)
         }
     }
 

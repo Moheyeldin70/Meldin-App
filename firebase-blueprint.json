@@ -21,6 +21,10 @@
         "durationSeconds": { "type": "integer", "description": "Video duration in seconds (0-86400)." },
         "languageTag": { "type": "string", "description": "ISO language code or 'all' (2-10 chars)." },
         "likesCount": { "type": "integer", "description": "Non-negative count of user likes." },
+        "dislikesCount": { "type": "integer", "description": "Non-negative count of user dislikes." },
+        "savesCount": { "type": "integer", "description": "Non-negative count of user saves." },
+        "sharesCount": { "type": "integer", "description": "Non-negative count of shares." },
+        "viewsCount": { "type": "integer", "description": "Non-negative count of unique authenticated views." },
         "commentsCount": { "type": "integer", "description": "Non-negative count of comments." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
@@ -48,6 +52,26 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Liker UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "PostDislike": {
+      "title": "PostDislike",
+      "description": "Per-user dislike record on a published post.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Disliker UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "PostView": {
+      "title": "PostView",
+      "description": "Per-user unique view record on a published post.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Viewer UID." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
       },
       "required": ["userId", "createdAt"]
@@ -134,6 +158,14 @@
       "schema": { "$ref": "#/entities/PostLike" },
       "description": "Per-user like marker for a published post."
     },
+    "/posts/{postId}/dislikes/{userId}": {
+      "schema": { "$ref": "#/entities/PostDislike" },
+      "description": "Per-user dislike marker for a published post."
+    },
+    "/posts/{postId}/views/{userId}": {
+      "schema": { "$ref": "#/entities/PostView" },
+      "description": "Per-user unique view marker for a published post."
+    },
     "/users/{userId}/saved_posts/{postId}": {
       "schema": { "$ref": "#/entities/SavedPost" },
       "description": "User's personal saved library of platform posts."
@@ -148,7 +180,7 @@
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Read-only admin registry managed via Firebase Console."
+      "description": "Disabled; admin access is restricted exclusively to verified contact.meldin@gmail.com."
     }
   }
 }

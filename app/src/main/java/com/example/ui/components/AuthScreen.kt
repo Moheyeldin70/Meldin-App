@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,21 +22,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,17 +43,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.data.auth.AuthProviderIds
+import com.example.data.auth.handlePendingOAuthResult
+import com.example.data.auth.onFacebookSignInClicked
 import com.example.data.auth.onGoogleSignInClicked
+import com.example.data.auth.onOAuthProviderSignInClicked
 import com.example.localization.LocalMeldinStrings
 import com.example.localization.SupportedLanguages
 import com.example.ui.theme.ThemePreference
@@ -75,9 +78,42 @@ fun AuthScreen(
     }
     val strings = LocalMeldinStrings.current
 
-    var isLoading by remember { mutableStateOf(false) }
+    var activeProviderLoading by remember { mutableStateOf<String?>(null) }
+    var isEmailBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var facebookSetupMessage by remember { mutableStateOf<String?>(null) }
+
+    val isBusy = activeProviderLoading != null || isEmailBusy
+
+    // Resume any pending OAuth browser sign-in flow after process recreation.
+    LaunchedEffect(Unit) {
+        handlePendingOAuthResult(
+            onAuthSuccess = onAuthSuccess,
+            onAuthError = { msg -> errorMessage = msg }
+        )
+    }
+
+    fun startOAuth(providerId: String, displayName: String) {
+        errorMessage = null
+        activeProviderLoading = providerId
+        onOAuthProviderSignInClicked(
+            context = context,
+            providerId = providerId,
+            providerDisplayName = displayName,
+            onAuthSuccess = {
+                activeProviderLoading = null
+                onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                activeProviderLoading = null
+                errorMessage = msg
+            },
+            onAuthCancelled = {
+                activeProviderLoading = null
+            }
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -137,7 +173,7 @@ fun AuthScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             Column(
                 modifier = Modifier.widthIn(max = 460.dp),
@@ -148,56 +184,44 @@ fun AuthScreen(
                     contentDescription = strings.appName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(104.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(24.dp))
+                        .size(76.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp))
                 )
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
                     text = strings.signInTitle,
-                    style = MaterialTheme.typography.headlineLarge,
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = strings.signInSubtitle,
-                    style = MaterialTheme.typography.bodyLarge,
+                    text = strings.tagline,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
-                // Feature summary cards
-                FeatureRow(
-                    icon = Icons.Filled.PlayCircle,
-                    title = "${strings.longVideos} • ${strings.shortVideos} • ${strings.images} • ${strings.articles}"
+                // Default primary sign-in method: Email & Password inline card
+                EmailAuthForm(
+                    enabled = activeProviderLoading == null,
+                    onBusyChanged = { busy -> isEmailBusy = busy },
+                    onAuthSuccess = onAuthSuccess
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-                FeatureRow(
-                    icon = Icons.Filled.Bookmarks,
-                    title = "${strings.savedTab} & ${strings.comments}"
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                FeatureRow(
-                    icon = Icons.Filled.Lock,
-                    title = "${strings.privateStudioTab} & ${strings.adminDashboard}"
-                )
-
-                Spacer(modifier = Modifier.height(28.dp))
 
                 if (errorMessage != null) {
+                    Spacer(modifier = Modifier.height(12.dp))
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 16.dp)
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         SelectionContainer {
                             Text(
@@ -210,65 +234,119 @@ fun AuthScreen(
                     }
                 }
 
-                Button(
-                    onClick = {
-                        errorMessage = null
-                        val cm = credentialManager
-                        if (cm == null) {
-                            errorMessage = "Google Credential Manager is unavailable on this device."
-                            return@Button
-                        }
-                        isLoading = true
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = cm,
-                            onAuthSuccess = {
-                                isLoading = false
-                                onAuthSuccess()
-                            },
-                            onAuthError = { msg ->
-                                isLoading = false
-                                errorMessage = msg
-                            },
-                            scope = scope,
-                            onAuthCancelled = {
-                                isLoading = false
-                            }
-                        )
-                    },
-                    enabled = !isLoading,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .testTag("google_sign_in_button")
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // Divider separating default Email form from alternative logo options
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.5.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    } else {
-                        Text(
-                            text = strings.signInWithGoogle,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
+                    HorizontalDivider(
+                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                    Text(
+                        text = strings.orContinueWith,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Alternative sign-in options side-by-side with crisp brand logos
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ProviderLogoTile(
+                        contentDescription = strings.signInWithGoogle,
+                        isLoading = activeProviderLoading == "google.com",
+                        enabled = !isBusy,
+                        testTag = "google_sign_in_button",
+                        modifier = Modifier.weight(1f),
+                        logo = { GoogleBrandBadge(size = 26.dp) },
+                        onClick = {
+                            errorMessage = null
+                            val cm = credentialManager
+                            if (cm == null) {
+                                errorMessage = "Google Credential Manager is unavailable on this device."
+                                return@ProviderLogoTile
+                            }
+                            activeProviderLoading = "google.com"
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = cm,
+                                onAuthSuccess = {
+                                    activeProviderLoading = null
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    activeProviderLoading = null
+                                    errorMessage = msg
+                                },
+                                scope = scope,
+                                onAuthCancelled = {
+                                    activeProviderLoading = null
+                                }
+                            )
+                        }
+                    )
+
+                    ProviderLogoTile(
+                        contentDescription = strings.signInWithMicrosoft,
+                        isLoading = activeProviderLoading == AuthProviderIds.MICROSOFT,
+                        enabled = !isBusy,
+                        testTag = "microsoft_sign_in_button",
+                        modifier = Modifier.weight(1f),
+                        logo = { MicrosoftBrandBadge(size = 23.dp) },
+                        onClick = { startOAuth(AuthProviderIds.MICROSOFT, "Microsoft") }
+                    )
+
+                    ProviderLogoTile(
+                        contentDescription = strings.signInWithFacebook,
+                        isLoading = false,
+                        enabled = !isBusy,
+                        testTag = "facebook_sign_in_button",
+                        modifier = Modifier.weight(1f),
+                        logo = { FacebookBrandBadge(size = 27.dp) },
+                        onClick = {
+                            errorMessage = null
+                            onFacebookSignInClicked(
+                                context = context,
+                                onConfigurationRequired = { msg ->
+                                    facebookSetupMessage = msg
+                                }
+                            )
+                        }
+                    )
+
+                    ProviderLogoTile(
+                        contentDescription = strings.signInWithYahoo,
+                        isLoading = activeProviderLoading == AuthProviderIds.YAHOO,
+                        enabled = !isBusy,
+                        testTag = "yahoo_sign_in_button",
+                        modifier = Modifier.weight(1f),
+                        logo = { YahooBrandBadge(size = 27.dp) },
+                        onClick = { startOAuth(AuthProviderIds.YAHOO, "Yahoo") }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
 
                 Text(
-                    text = strings.googleSignInNote,
+                    text = strings.multiProviderSignInNote,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
+
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }
@@ -283,31 +361,48 @@ fun AuthScreen(
             onDismiss = { showLanguageDialog = false }
         )
     }
+
+    if (facebookSetupMessage != null) {
+        ProviderSetupInfoDialog(
+            title = strings.facebookSetupTitle,
+            message = facebookSetupMessage!!,
+            onDismiss = { facebookSetupMessage = null }
+        )
+    }
 }
 
 @Composable
-private fun FeatureRow(icon: ImageVector, title: String) {
+private fun ProviderLogoTile(
+    contentDescription: String,
+    isLoading: Boolean,
+    enabled: Boolean,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    logo: @Composable () -> Unit,
+    onClick: () -> Unit
+) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth()
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 1.dp,
+        modifier = modifier
+            .height(56.dp)
+            .semantics { this.contentDescription = contentDescription }
+            .testTag(testTag)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp)
-            )
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface
-            )
+        Box(contentAlignment = Alignment.Center) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.2.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                logo()
+            }
         }
     }
 }

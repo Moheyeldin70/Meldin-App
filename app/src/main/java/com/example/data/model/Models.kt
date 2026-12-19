@@ -40,6 +40,10 @@ data class Post(
     val durationSeconds: Long = 0L,
     val languageTag: String = "en",
     val likesCount: Long = 0L,
+    val dislikesCount: Long = 0L,
+    val savesCount: Long = 0L,
+    val sharesCount: Long = 0L,
+    val viewsCount: Long = 0L,
     val commentsCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

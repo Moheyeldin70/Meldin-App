@@ -66,12 +66,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.AutofillType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -534,6 +538,7 @@ fun LanguagePickerDialog(
     )
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun AdminDashboardDialog(
     isAdmin: Boolean,
@@ -576,6 +581,13 @@ fun AdminDashboardDialog(
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.cancel)
                             }
                             Text(strings.adminDashboard, style = MaterialTheme.typography.titleLarge)
+                            if (isAdmin) {
+                                Spacer(Modifier.width(6.dp))
+                                VerifiedBadgeIcon(
+                                    contentDescription = strings.verifiedPublisher,
+                                    size = 18.dp
+                                )
+                            }
                         }
                         if (isAdmin && isUnlocked) {
                             Row {
@@ -827,14 +839,22 @@ fun AdminDashboardDialog(
                         onValueChange = { newPwd = it; errorMsg = null },
                         label = { Text(strings.enterAdminPassword) },
                         visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .autofill(listOf(AutofillType.NewPassword)) { newPwd = it; errorMsg = null }
                     )
                     OutlinedTextField(
                         value = confirmPwd,
                         onValueChange = { confirmPwd = it; errorMsg = null },
                         label = { Text(strings.confirmPassword) },
                         visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .autofill(listOf(AutofillType.NewPassword)) { confirmPwd = it; errorMsg = null }
                     )
                     if (errorMsg != null) {
                         Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -863,6 +883,7 @@ fun AdminDashboardDialog(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun AdminPasswordGate(
     hasExistingPassword: Boolean,
@@ -912,15 +933,20 @@ private fun AdminPasswordGate(
         )
         Spacer(Modifier.height(24.dp))
 
+        val adminPasswordAutofillTypes = remember(hasExistingPassword) {
+            listOf(if (hasExistingPassword) AutofillType.Password else AutofillType.NewPassword)
+        }
         OutlinedTextField(
             value = password,
             onValueChange = { password = it; errorMsg = null },
             label = { Text(strings.enterAdminPassword) },
             visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                .autofill(adminPasswordAutofillTypes) { password = it; errorMsg = null }
                 .testTag("admin_password_input")
         )
 
@@ -931,10 +957,12 @@ private fun AdminPasswordGate(
                 onValueChange = { confirmPassword = it; errorMsg = null },
                 label = { Text(strings.confirmPassword) },
                 visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .autofill(listOf(AutofillType.NewPassword)) { confirmPassword = it; errorMsg = null }
                     .testTag("admin_password_confirm_input")
             )
         }

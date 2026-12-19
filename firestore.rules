@@ -29,17 +29,34 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() && (
-        ('email' in request.auth.token &&
-         'email_verified' in request.auth.token &&
-         request.auth.token.email == 'moheyeldinemad9@gmail.com' &&
-         request.auth.token.email_verified == true) ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email == 'contact.meldin@gmail.com' &&
+             request.auth.token.email_verified == true;
     }
 
     function isValidContentType(t) {
       return t in ['LONG_VIDEO', 'SHORT_VIDEO', 'IMAGE', 'ARTICLE'];
+    }
+
+    function isValidCounterDelta(field) {
+      return !(field in incoming()) ||
+             (!(field in existing()) && incoming()[field] in [0, 1]) ||
+             ((field in existing()) && (
+               incoming()[field] == existing()[field] ||
+               incoming()[field] == existing()[field] + 1 ||
+               incoming()[field] == existing()[field] - 1
+             ));
+    }
+
+    function isValidViewDelta() {
+      return !('viewsCount' in incoming()) ||
+             (!('viewsCount' in existing()) && incoming().viewsCount in [0, 1]) ||
+             (('viewsCount' in existing()) && (
+               incoming().viewsCount == existing().viewsCount ||
+               incoming().viewsCount == existing().viewsCount + 1
+             ));
     }
 
     // --- Validation Helpers ---
@@ -56,6 +73,10 @@ service cloud.firestore {
              (!('durationSeconds' in data) || (data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400)) &&
              (!('languageTag' in data) || (data.languageTag is string && data.languageTag.size() >= 2 && data.languageTag.size() <= 10)) &&
              (!('likesCount' in data) || (data.likesCount is int && data.likesCount >= 0)) &&
+             (!('dislikesCount' in data) || (data.dislikesCount is int && data.dislikesCount >= 0)) &&
+             (!('savesCount' in data) || (data.savesCount is int && data.savesCount >= 0)) &&
+             (!('sharesCount' in data) || (data.sharesCount is int && data.sharesCount >= 0)) &&
+             (!('viewsCount' in data) || (data.viewsCount is int && data.viewsCount >= 0)) &&
              (!('commentsCount' in data) || (data.commentsCount is int && data.commentsCount >= 0));
     }
 
@@ -100,10 +121,9 @@ service cloud.firestore {
 
     // --- Collection Rules ---
 
-    // Admin registry (read own admin doc only)
+    // Admin registry disabled: admin access is restricted exclusively to verified contact.meldin@gmail.com
     match /admins/{uid} {
-      allow get: if isOwner(uid) && isValidId(uid);
-      allow list, create, update, delete: if false;
+      allow read, write: if false;
     }
 
     // Published platform posts (public to signed-in users; writable only by admin, except atomic +/-1 counter updates)
@@ -119,7 +139,8 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'authorId', 'authorName', 'type', 'title', 'description',
                          'bodyText', 'mediaUrl', 'thumbnailUrl', 'category',
-                         'durationSeconds', 'languageTag', 'likesCount', 'commentsCount',
+                         'durationSeconds', 'languageTag', 'likesCount', 'dislikesCount',
+                         'savesCount', 'sharesCount', 'viewsCount', 'commentsCount',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
@@ -134,15 +155,15 @@ service cloud.firestore {
                        (
                          isAdmin() ||
                          (
-                           incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'commentsCount', 'updatedAt']) &&
-                           (!('likesCount' in incoming()) || !('likesCount' in existing()) ||
-                             incoming().likesCount == existing().likesCount ||
-                             incoming().likesCount == existing().likesCount + 1 ||
-                             incoming().likesCount == existing().likesCount - 1) &&
-                           (!('commentsCount' in incoming()) || !('commentsCount' in existing()) ||
-                             incoming().commentsCount == existing().commentsCount ||
-                             incoming().commentsCount == existing().commentsCount + 1 ||
-                             incoming().commentsCount == existing().commentsCount - 1)
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'likesCount', 'dislikesCount', 'savesCount', 'sharesCount', 'viewsCount', 'commentsCount', 'updatedAt'
+                           ]) &&
+                           isValidCounterDelta('likesCount') &&
+                           isValidCounterDelta('dislikesCount') &&
+                           isValidCounterDelta('savesCount') &&
+                           isValidCounterDelta('sharesCount') &&
+                           isValidViewDelta() &&
+                           isValidCounterDelta('commentsCount')
                          )
                        );
 
@@ -199,6 +220,43 @@ service cloud.firestore {
         allow update: if false;
 
         allow delete: if isOwner(userId) && isValidId(postId) && isValidId(userId);
+      }
+
+      // Per-user dislikes subcollection
+      match /dislikes/{userId} {
+        allow get: if isOwner(userId) && isValidId(postId) && isValidId(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(postId) &&
+                         isValidId(userId) &&
+                         incoming().userId == request.auth.uid &&
+                         exists(/databases/$(database)/documents/posts/$(postId)) &&
+                         incoming().keys().hasAll(['userId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(postId) && isValidId(userId);
+      }
+
+      // Per-user unique views subcollection (one authentic view per account per post)
+      match /views/{userId} {
+        allow get: if isOwner(userId) && isValidId(postId) && isValidId(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(postId) &&
+                         isValidId(userId) &&
+                         incoming().userId == request.auth.uid &&
+                         exists(/databases/$(database)/documents/posts/$(postId)) &&
+                         incoming().keys().hasAll(['userId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+        allow update: if false;
+        allow delete: if false;
       }
     }
 

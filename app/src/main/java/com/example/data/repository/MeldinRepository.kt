@@ -39,7 +39,7 @@ class MeldinRepository(
     )
 
     companion object {
-        const val OWNER_ADMIN_EMAIL = "moheyeldinemad9@gmail.com"
+        const val OWNER_ADMIN_EMAIL = "contact.meldin@gmail.com"
         private const val ADMIN_VAULT_DOC = "admin_vault"
         private val ALL_CONTENT_TYPE_NAMES = ContentType.entries.map { it.name }
     }
@@ -48,17 +48,8 @@ class MeldinRepository(
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
-    suspend fun checkIsAdmin(uid: String, email: String?, isEmailVerified: Boolean): Boolean {
-        if (email.equals(OWNER_ADMIN_EMAIL, ignoreCase = true) && isEmailVerified) {
-            return true
-        }
-        return try {
-            val doc = db.collection("admins").document(uid).get().await()
-            doc.exists()
-        } catch (_: Exception) {
-            false
-        }
-    }
+    suspend fun checkIsAdmin(uid: String, email: String?, isEmailVerified: Boolean): Boolean =
+        email.equals(OWNER_ADMIN_EMAIL, ignoreCase = true) && isEmailVerified
 
     // -------------------------------------------------------------------------
     // Published Platform Posts
@@ -128,6 +119,10 @@ class MeldinRepository(
                 "durationSeconds" to durationSeconds.coerceIn(0L, 86400L),
                 "languageTag" to languageTag.take(10).ifBlank { "en" },
                 "likesCount" to 0L,
+                "dislikesCount" to 0L,
+                "savesCount" to 0L,
+                "sharesCount" to 0L,
+                "viewsCount" to 0L,
                 "commentsCount" to 0L,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -219,6 +214,10 @@ class MeldinRepository(
                     "durationSeconds" to 420L,
                     "languageTag" to "en",
                     "likesCount" to 0L,
+                    "dislikesCount" to 0L,
+                    "savesCount" to 0L,
+                    "sharesCount" to 0L,
+                    "viewsCount" to 0L,
                     "commentsCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -235,6 +234,10 @@ class MeldinRepository(
                     "durationSeconds" to 45L,
                     "languageTag" to "en",
                     "likesCount" to 0L,
+                    "dislikesCount" to 0L,
+                    "savesCount" to 0L,
+                    "sharesCount" to 0L,
+                    "viewsCount" to 0L,
                     "commentsCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -251,6 +254,10 @@ class MeldinRepository(
                     "durationSeconds" to 0L,
                     "languageTag" to "en",
                     "likesCount" to 0L,
+                    "dislikesCount" to 0L,
+                    "savesCount" to 0L,
+                    "sharesCount" to 0L,
+                    "viewsCount" to 0L,
                     "commentsCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -267,6 +274,10 @@ class MeldinRepository(
                     "durationSeconds" to 0L,
                     "languageTag" to "en",
                     "likesCount" to 0L,
+                    "dislikesCount" to 0L,
+                    "savesCount" to 0L,
+                    "sharesCount" to 0L,
+                    "viewsCount" to 0L,
                     "commentsCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -404,38 +415,151 @@ class MeldinRepository(
         )
     }
 
-    suspend fun toggleLike(postId: String, currentlyLiked: Boolean): Result<Unit> {
+    fun observeIsPostDisliked(postId: String, userId: String): Flow<Boolean> = flow {
+        val uid = requireUserId()
+        val path = "posts/$postId/dislikes/$userId"
+        emitAll(
+            db.collection("posts").document(postId).collection("dislikes").document(userId)
+                .snapshots()
+                .map { it.exists() }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    /**
+     * Atomically toggles Like while enforcing mutual exclusivity with Dislike
+     * by checking the actual marker documents inside the Firestore transaction.
+     * Returns pair (isNowLiked, isNowDisliked).
+     */
+    suspend fun toggleLike(postId: String): Result<Pair<Boolean, Boolean>> {
         val path = "posts/$postId/likes"
         return try {
             val uid = requireUserId()
             val postRef = db.collection("posts").document(postId)
             val likeRef = postRef.collection("likes").document(uid)
+            val dislikeRef = postRef.collection("dislikes").document(uid)
 
-            db.runTransaction { tx ->
+            val outcome = db.runTransaction { tx ->
                 val postSnap = tx.get(postRef)
+                val likeSnap = tx.get(likeRef)
+                val dislikeSnap = tx.get(dislikeRef)
+
                 val currentLikes = postSnap.getLong("likesCount") ?: 0L
-                if (currentlyLiked) {
+                val currentDislikes = postSnap.getLong("dislikesCount") ?: 0L
+                val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+
+                val resultState = if (likeSnap.exists()) {
                     tx.delete(likeRef)
-                    val next = (currentLikes - 1L).coerceAtLeast(0L)
-                    tx.update(
-                        postRef,
-                        mapOf(
-                            "likesCount" to next,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    )
+                    updates["likesCount"] = (currentLikes - 1L).coerceAtLeast(0L)
+                    false to dislikeSnap.exists()
                 } else {
                     tx.set(
                         likeRef,
-                        mapOf(
-                            "userId" to uid,
-                            "createdAt" to FieldValue.serverTimestamp()
-                        )
+                        mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp())
+                    )
+                    updates["likesCount"] = currentLikes + 1L
+                    if (dislikeSnap.exists()) {
+                        tx.delete(dislikeRef)
+                        updates["dislikesCount"] = (currentDislikes - 1L).coerceAtLeast(0L)
+                    }
+                    true to false
+                }
+                tx.update(postRef, updates)
+                resultState
+            }.await()
+            Result.success(outcome)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically toggles Dislike while enforcing mutual exclusivity with Like
+     * by checking the actual marker documents inside the Firestore transaction.
+     * Returns pair (isNowLiked, isNowDisliked).
+     */
+    suspend fun toggleDislike(postId: String): Result<Pair<Boolean, Boolean>> {
+        val path = "posts/$postId/dislikes"
+        return try {
+            val uid = requireUserId()
+            val postRef = db.collection("posts").document(postId)
+            val likeRef = postRef.collection("likes").document(uid)
+            val dislikeRef = postRef.collection("dislikes").document(uid)
+
+            val outcome = db.runTransaction { tx ->
+                val postSnap = tx.get(postRef)
+                val likeSnap = tx.get(likeRef)
+                val dislikeSnap = tx.get(dislikeRef)
+
+                val currentLikes = postSnap.getLong("likesCount") ?: 0L
+                val currentDislikes = postSnap.getLong("dislikesCount") ?: 0L
+                val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+
+                val resultState = if (dislikeSnap.exists()) {
+                    tx.delete(dislikeRef)
+                    updates["dislikesCount"] = (currentDislikes - 1L).coerceAtLeast(0L)
+                    likeSnap.exists() to false
+                } else {
+                    tx.set(
+                        dislikeRef,
+                        mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp())
+                    )
+                    updates["dislikesCount"] = currentDislikes + 1L
+                    if (likeSnap.exists()) {
+                        tx.delete(likeRef)
+                        updates["likesCount"] = (currentLikes - 1L).coerceAtLeast(0L)
+                    }
+                    false to true
+                }
+                tx.update(postRef, updates)
+                resultState
+            }.await()
+            Result.success(outcome)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Records a single authentic unique view per authenticated user per post.
+     */
+    suspend fun recordUniqueView(postId: String): Result<Unit> {
+        val path = "posts/$postId/views"
+        return try {
+            val uid = requireUserId()
+            val postRef = db.collection("posts").document(postId)
+            val viewRef = postRef.collection("views").document(uid)
+
+            db.runTransaction { tx ->
+                val postSnap = tx.get(postRef)
+                if (!postSnap.exists()) return@runTransaction
+                val viewSnap = tx.get(viewRef)
+                if (!viewSnap.exists()) {
+                    val currentViews = postSnap.getLong("viewsCount") ?: 0L
+                    tx.set(
+                        viewRef,
+                        mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp())
                     )
                     tx.update(
                         postRef,
                         mapOf(
-                            "likesCount" to (currentLikes + 1L),
+                            "viewsCount" to currentViews + 1L,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -446,6 +570,35 @@ class MeldinRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically increments the share counter when a user opens the share sheet.
+     */
+    suspend fun recordShare(postId: String): Result<Unit> {
+        val path = "posts/$postId"
+        return try {
+            requireUserId()
+            val postRef = db.collection("posts").document(postId)
+            db.runTransaction { tx ->
+                val postSnap = tx.get(postRef)
+                if (!postSnap.exists()) return@runTransaction
+                val currentShares = postSnap.getLong("sharesCount") ?: 0L
+                tx.update(
+                    postRef,
+                    mapOf(
+                        "sharesCount" to currentShares + 1L,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -484,26 +637,52 @@ class MeldinRepository(
         val path = "users/${uid ?: "unauth"}/saved_posts/${post.id}"
         return try {
             val activeUid = requireUserId()
-            val ref = db.collection("users").document(activeUid)
+            val savedRef = db.collection("users").document(activeUid)
                 .collection("saved_posts").document(post.id)
-            if (isCurrentlySaved) {
-                ref.delete().await()
-            } else {
-                val payload = mutableMapOf<String, Any>(
-                    "postId" to post.id,
-                    "userId" to activeUid,
-                    "type" to post.type,
-                    "title" to post.title.take(160),
-                    "description" to post.description.take(1000),
-                    "authorName" to post.authorName.take(80),
-                    "category" to post.category.take(50),
-                    "durationSeconds" to post.durationSeconds.coerceIn(0L, 86400L),
-                    "savedAt" to FieldValue.serverTimestamp()
-                )
-                if (post.thumbnailUrl.isNotBlank()) payload["thumbnailUrl"] = post.thumbnailUrl.take(350000)
-                if (post.mediaUrl.isNotBlank()) payload["mediaUrl"] = post.mediaUrl.take(350000)
-                ref.set(payload).await()
-            }
+            val postRef = db.collection("posts").document(post.id)
+
+            db.runTransaction { tx ->
+                val postSnap = tx.get(postRef)
+                val savedSnap = tx.get(savedRef)
+                val currentSaves = postSnap.getLong("savesCount") ?: 0L
+
+                if (savedSnap.exists()) {
+                    tx.delete(savedRef)
+                    if (postSnap.exists()) {
+                        tx.update(
+                            postRef,
+                            mapOf(
+                                "savesCount" to (currentSaves - 1L).coerceAtLeast(0L),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                } else {
+                    val payload = mutableMapOf<String, Any>(
+                        "postId" to post.id,
+                        "userId" to activeUid,
+                        "type" to post.type,
+                        "title" to post.title.take(160),
+                        "description" to post.description.take(1000),
+                        "authorName" to post.authorName.take(80),
+                        "category" to post.category.take(50),
+                        "durationSeconds" to post.durationSeconds.coerceIn(0L, 86400L),
+                        "savedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (post.thumbnailUrl.isNotBlank()) payload["thumbnailUrl"] = post.thumbnailUrl.take(350000)
+                    if (post.mediaUrl.isNotBlank()) payload["mediaUrl"] = post.mediaUrl.take(350000)
+                    tx.set(savedRef, payload)
+                    if (postSnap.exists()) {
+                        tx.update(
+                            postRef,
+                            mapOf(
+                                "savesCount" to currentSaves + 1L,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

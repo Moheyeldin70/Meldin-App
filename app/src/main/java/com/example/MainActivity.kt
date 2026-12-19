@@ -334,7 +334,9 @@ private fun AuthenticatedMeldinShell(
 ) {
     val context = LocalContext.current
     val uid = user.uid
-    val displayName = user.displayName ?: user.email?.substringBefore("@") ?: "Meldin Member"
+    val displayName = user.displayName?.takeIf { it.isNotBlank() }
+        ?: user.email?.substringBefore("@")
+        ?: "Meldin Member"
     val photoUrl = user.photoUrl?.toString()
 
     val firestoreResult = remember(context) {
@@ -385,6 +387,9 @@ private fun AuthenticatedMeldinShell(
     val activePostId by viewModel.activePostId.collectAsStateWithLifecycle()
     val activeCommentsState by viewModel.activeCommentsState.collectAsStateWithLifecycle()
     val isActivePostLiked by viewModel.isActivePostLiked.collectAsStateWithLifecycle()
+    val isActivePostDisliked by viewModel.isActivePostDisliked.collectAsStateWithLifecycle()
+    val userLikedPostIds by viewModel.userLikedPostIds.collectAsStateWithLifecycle()
+    val userDislikedPostIds by viewModel.userDislikedPostIds.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(actionMessage) {
@@ -412,6 +417,9 @@ private fun AuthenticatedMeldinShell(
         activePostId = activePostId,
         activeCommentsState = activeCommentsState,
         isActivePostLiked = isActivePostLiked,
+        isActivePostDisliked = isActivePostDisliked,
+        userLikedPostIds = userLikedPostIds,
+        userDislikedPostIds = userDislikedPostIds,
         themePreference = themePreference,
         currentLanguageCode = currentLanguageCode,
         snackbarHostState = snackbarHostState,
@@ -422,7 +430,11 @@ private fun AuthenticatedMeldinShell(
         onOpenPost = viewModel::openPost,
         onClosePost = viewModel::closePost,
         onToggleSavePost = viewModel::toggleSavePost,
+        onToggleLikePost = viewModel::toggleLikePost,
+        onToggleDislikePost = viewModel::toggleDislikePost,
         onToggleLikeActivePost = viewModel::toggleLikeActivePost,
+        onToggleDislikeActivePost = viewModel::toggleDislikeActivePost,
+        onSharePost = viewModel::recordShare,
         onAddComment = viewModel::addComment,
         onDeleteComment = viewModel::deleteComment,
         onCreatePrivateItem = viewModel::createPrivateItem,
@@ -457,6 +469,9 @@ internal fun MeldinAuthenticatedScaffold(
     activePostId: String?,
     activeCommentsState: UiState<List<Comment>>,
     isActivePostLiked: Boolean,
+    isActivePostDisliked: Boolean = false,
+    userLikedPostIds: Set<String> = emptySet(),
+    userDislikedPostIds: Set<String> = emptySet(),
     themePreference: ThemePreference,
     currentLanguageCode: String,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
@@ -467,7 +482,11 @@ internal fun MeldinAuthenticatedScaffold(
     onOpenPost: (String) -> Unit,
     onClosePost: () -> Unit,
     onToggleSavePost: (Post, Boolean) -> Unit,
+    onToggleLikePost: (String) -> Unit = {},
+    onToggleDislikePost: (String) -> Unit = {},
     onToggleLikeActivePost: () -> Unit,
+    onToggleDislikeActivePost: () -> Unit = {},
+    onSharePost: (String) -> Unit = {},
     onAddComment: (String, String) -> Unit,
     onDeleteComment: (String, String) -> Unit,
     onCreatePrivateItem: (ContentType, String, String, String, String, String, String, Long, () -> Unit) -> Unit,
@@ -646,6 +665,8 @@ internal fun MeldinAuthenticatedScaffold(
                                 contentType = ContentType.LONG_VIDEO,
                                 postsState = postsState,
                                 savedPostIds = savedPostIds,
+                                likedPostIds = userLikedPostIds,
+                                dislikedPostIds = userDislikedPostIds,
                                 searchQuery = searchQuery,
                                 selectedCategory = selectedCategory,
                                 onSearchQueryChange = onSearchQueryChange,
@@ -655,6 +676,9 @@ internal fun MeldinAuthenticatedScaffold(
                                     onOpenPost(post.id)
                                 },
                                 onToggleSave = onToggleSavePost,
+                                onToggleLike = { post -> onToggleLikePost(post.id) },
+                                onToggleDislike = { post -> onToggleDislikePost(post.id) },
+                                onSharePost = { post -> onSharePost(post.id) },
                                 onNavigateToPrivateStudio = {
                                     libraryInitialSubTab = 1
                                     navigateToTab(MeldinRoutes.ROUTE_LIBRARY)
@@ -668,6 +692,8 @@ internal fun MeldinAuthenticatedScaffold(
                                 contentType = ContentType.SHORT_VIDEO,
                                 postsState = postsState,
                                 savedPostIds = savedPostIds,
+                                likedPostIds = userLikedPostIds,
+                                dislikedPostIds = userDislikedPostIds,
                                 searchQuery = searchQuery,
                                 selectedCategory = selectedCategory,
                                 onSearchQueryChange = onSearchQueryChange,
@@ -677,6 +703,9 @@ internal fun MeldinAuthenticatedScaffold(
                                     onOpenPost(post.id)
                                 },
                                 onToggleSave = onToggleSavePost,
+                                onToggleLike = { post -> onToggleLikePost(post.id) },
+                                onToggleDislike = { post -> onToggleDislikePost(post.id) },
+                                onSharePost = { post -> onSharePost(post.id) },
                                 onNavigateToPrivateStudio = {
                                     libraryInitialSubTab = 1
                                     navigateToTab(MeldinRoutes.ROUTE_LIBRARY)
@@ -690,6 +719,8 @@ internal fun MeldinAuthenticatedScaffold(
                                 contentType = ContentType.IMAGE,
                                 postsState = postsState,
                                 savedPostIds = savedPostIds,
+                                likedPostIds = userLikedPostIds,
+                                dislikedPostIds = userDislikedPostIds,
                                 searchQuery = searchQuery,
                                 selectedCategory = selectedCategory,
                                 onSearchQueryChange = onSearchQueryChange,
@@ -699,6 +730,9 @@ internal fun MeldinAuthenticatedScaffold(
                                     onOpenPost(post.id)
                                 },
                                 onToggleSave = onToggleSavePost,
+                                onToggleLike = { post -> onToggleLikePost(post.id) },
+                                onToggleDislike = { post -> onToggleDislikePost(post.id) },
+                                onSharePost = { post -> onSharePost(post.id) },
                                 onNavigateToPrivateStudio = {
                                     libraryInitialSubTab = 1
                                     navigateToTab(MeldinRoutes.ROUTE_LIBRARY)
@@ -712,6 +746,8 @@ internal fun MeldinAuthenticatedScaffold(
                                 contentType = ContentType.ARTICLE,
                                 postsState = postsState,
                                 savedPostIds = savedPostIds,
+                                likedPostIds = userLikedPostIds,
+                                dislikedPostIds = userDislikedPostIds,
                                 searchQuery = searchQuery,
                                 selectedCategory = selectedCategory,
                                 onSearchQueryChange = onSearchQueryChange,
@@ -721,6 +757,9 @@ internal fun MeldinAuthenticatedScaffold(
                                     onOpenPost(post.id)
                                 },
                                 onToggleSave = onToggleSavePost,
+                                onToggleLike = { post -> onToggleLikePost(post.id) },
+                                onToggleDislike = { post -> onToggleDislikePost(post.id) },
+                                onSharePost = { post -> onSharePost(post.id) },
                                 onNavigateToPrivateStudio = {
                                     libraryInitialSubTab = 1
                                     navigateToTab(MeldinRoutes.ROUTE_LIBRARY)
@@ -789,12 +828,15 @@ internal fun MeldinAuthenticatedScaffold(
         PostDetailDialog(
             post = activePost,
             isLiked = isActivePostLiked,
+            isDisliked = isActivePostDisliked,
             isSaved = activePost.id in savedPostIds,
             commentsState = activeCommentsState,
             currentUserId = uid,
             isAdmin = isAdmin,
             onToggleLike = onToggleLikeActivePost,
+            onToggleDislike = onToggleDislikeActivePost,
             onToggleSave = { onToggleSavePost(activePost, activePost.id in savedPostIds) },
+            onSharePost = { onSharePost(activePost.id) },
             onAddComment = { text -> onAddComment(activePost.id, text) },
             onDeleteComment = { commentId -> onDeleteComment(activePost.id, commentId) },
             onDismiss = {

@@ -320,11 +320,20 @@ private fun SavedLibraryList(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     if (item.authorName.isNotBlank()) {
-                                        Text(
-                                            text = item.authorName,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = item.authorName,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            VerifiedBadgeIcon(
+                                                contentDescription = strings.verifiedPublisher,
+                                                size = 14.dp
+                                            )
+                                        }
                                     }
                                 }
                                 IconButton(onClick = { onUnsavePost(item) }) {
