@@ -321,7 +321,7 @@ service cloud.firestore {
     // Published platform posts (OPEN publishing for any authenticated non-suspended user; verification is NOT required)
     match /posts/{postId} {
       allow get: if isSignedIn() && isValidId(postId);
-      allow list: if isSignedIn() && existing().type in ['LONG_VIDEO', 'SHORT_VIDEO', 'IMAGE', 'ARTICLE'];
+      allow list: if isSignedIn();
 
       allow create: if isSignedIn() &&
                        !isSuspended(request.auth.uid) &&

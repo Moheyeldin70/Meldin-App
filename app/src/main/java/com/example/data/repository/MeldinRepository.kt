@@ -49,6 +49,12 @@ class MeldinRepository(
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
+    suspend fun refreshAuthToken() {
+        runCatching {
+            auth.currentUser?.getIdToken(true)?.await()
+        }
+    }
+
     suspend fun checkIsAdmin(uid: String, email: String?, isEmailVerified: Boolean): Boolean {
         val claimAdmin = runCatching {
             val token = auth.currentUser?.getIdToken(false)?.await()
@@ -65,7 +71,6 @@ class MeldinRepository(
         val path = "posts"
         emitAll(
             db.collection(path)
-                .whereIn("type", ALL_CONTENT_TYPE_NAMES)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(

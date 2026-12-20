@@ -105,6 +105,7 @@ fun ContentFeedScreen(
     onSharePost: (Post) -> Unit = {},
     onNavigateToPrivateStudio: () -> Unit,
     onOpenAccount: () -> Unit,
+    onRetryPosts: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalMeldinStrings.current
@@ -223,11 +224,12 @@ fun ContentFeedScreen(
                 }
             }
             is UiState.Error -> {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(24.dp),
-                    contentAlignment = Alignment.Center
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     Text(
                         text = postsState.message,
@@ -235,6 +237,13 @@ fun ContentFeedScreen(
                         color = MaterialTheme.colorScheme.error,
                         textAlign = TextAlign.Center
                     )
+                    Spacer(Modifier.height(14.dp))
+                    Button(
+                        onClick = onRetryPosts,
+                        modifier = Modifier.testTag("explore_retry_posts_button")
+                    ) {
+                        Text(strings.retry)
+                    }
                 }
             }
             is UiState.Success -> {

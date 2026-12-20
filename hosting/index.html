@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Open in Meldin</title>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #14100d;
+      color: #f6ede6;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: #211a15;
+      border: 1px solid #3c2f26;
+      border-radius: 24px;
+      padding: 32px 24px;
+      text-align: center;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+    }
+    .badge {
+      width: 68px;
+      height: 68px;
+      border-radius: 18px;
+      margin: 0 auto 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 32px;
+      font-weight: 800;
+      color: #fff;
+      background: linear-gradient(135deg, #2563eb 0%, #16a34a 35%, #c026d3 70%, #854d0e 100%);
+      border: 2px solid #14100d;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+    }
+    p {
+      margin: 0 0 22px;
+      color: #cdbdb2;
+      font-size: 14px;
+      line-height: 1.55;
+    }
+    .btn {
+      display: block;
+      width: 100%;
+      padding: 14px 20px;
+      border-radius: 14px;
+      border: none;
+      background: #ff9c5c;
+      color: #21140b;
+      font-size: 15px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn-secondary {
+      margin-top: 10px;
+      background: transparent;
+      border: 1px solid #4d3d32;
+      color: #f6ede6;
+      font-weight: 600;
+    }
+    .post-id {
+      margin-top: 16px;
+      font-size: 12px;
+      color: #8f7e73;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="badge" aria-hidden="true">M</div>
+    <h1>Meldin</h1>
+    <p id="message">Opening this post directly inside the Meldin Android app...</p>
+    <a id="open-btn" class="btn" href="meldin://post/">Open in Meldin App</a>
+    <button id="copy-btn" class="btn btn-secondary" type="button">Copy Link</button>
+    <div id="post-meta" class="post-id"></div>
+  </main>
+
+  <script>
+    (function () {
+      var path = window.location.pathname || "";
+      var match = path.match(/^\/post\/([^/?#]+)/);
+      var postId = match && match[1] ? decodeURIComponent(match[1]) : "";
+      var deepLink = postId ? ("meldin://post/" + encodeURIComponent(postId)) : "meldin://post/";
+      var openBtn = document.getElementById("open-btn");
+      var copyBtn = document.getElementById("copy-btn");
+      var message = document.getElementById("message");
+      var meta = document.getElementById("post-meta");
+
+      openBtn.setAttribute("href", deepLink);
+      if (postId) {
+        meta.textContent = "Post ID: " + postId;
+        window.setTimeout(function () {
+          window.location.href = deepLink;
+        }, 180);
+      } else {
+        message.textContent = "Open Meldin to explore educational videos, articles, and images.";
+      }
+
+      copyBtn.addEventListener("click", function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(window.location.href).then(function () {
+            copyBtn.textContent = "Copied!";
+          }).catch(function () {});
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

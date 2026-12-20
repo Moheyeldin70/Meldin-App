@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.aistudio.meldin.k9x4m2",
+      "sha256_cert_fingerprints": [
+        "E1:81:7D:64:21:C4:9A:A6:1A:50:5A:67:11:59:66:F8:99:D2:0A:72:DA:21:2F:6B:F7:98:97:50:38:3D:8C:D8"
+      ]
+    }
+  }
+]

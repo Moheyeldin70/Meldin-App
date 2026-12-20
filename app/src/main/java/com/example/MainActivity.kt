@@ -677,6 +677,7 @@ private fun AuthenticatedMeldinShell(
                                         navigateToTab(MeldinRoutes.ROUTE_LIBRARY)
                                     },
                                     onOpenAccount = { navigateToTab(MeldinRoutes.ROUTE_ACCOUNT) },
+                                    onRetryPosts = viewModel::retryPosts,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -741,7 +742,8 @@ private fun AuthenticatedMeldinShell(
                                 onToggleDislike = { viewModel.toggleDislikePost(it.id) },
                                 onToggleSave = viewModel::toggleSavePost,
                                 onSharePost = { viewModel.recordShare(it.id) },
-                                onReportPost = { reportingPost = it }
+                                onReportPost = { reportingPost = it },
+                                onRetryPosts = viewModel::retryPosts
                             )
                         }
 

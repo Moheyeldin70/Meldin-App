@@ -120,12 +120,39 @@ class MeldinViewModel(
         }
     }
 
-    val postsState: StateFlow<UiState<List<Post>>> = repository.observePublishedPosts()
-        .map<List<Post>, UiState<List<Post>>> { UiState.Success(it) }
-        .catch { error ->
-            val root = rootFirestoreError(error)
-            Log.w(TAG, "Error observing published posts", root)
-            emit(UiState.Error(root.message ?: "Failed to load posts"))
+    private val _postsRetryTrigger = MutableStateFlow(0)
+    private var didAutoRefreshPostsToken = false
+
+    fun retryPosts() {
+        didAutoRefreshPostsToken = false
+        viewModelScope.launch {
+            repository.refreshAuthToken()
+            _postsRetryTrigger.value++
+        }
+    }
+
+    val postsState: StateFlow<UiState<List<Post>>> = _postsRetryTrigger
+        .flatMapLatest {
+            repository.observePublishedPosts()
+                .map<List<Post>, UiState<List<Post>>> {
+                    didAutoRefreshPostsToken = false
+                    UiState.Success(it)
+                }
+                .catch { error ->
+                    val root = rootFirestoreError(error)
+                    val isPermDenied = (root as? FirebaseFirestoreException)?.code ==
+                        FirebaseFirestoreException.Code.PERMISSION_DENIED
+                    if (isPermDenied && !didAutoRefreshPostsToken) {
+                        didAutoRefreshPostsToken = true
+                        Log.w(TAG, "PERMISSION_DENIED on posts; refreshing auth token and retrying once", root)
+                        repository.refreshAuthToken()
+                        _postsRetryTrigger.value++
+                        emit(UiState.Loading)
+                    } else {
+                        Log.w(TAG, "Error observing published posts", root)
+                        emit(UiState.Error(root.message ?: "Failed to load posts"))
+                    }
+                }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
 
