@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,9 +57,13 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.auth.AuthProviderIds
 import com.example.data.auth.handlePendingOAuthResult
+import com.example.data.auth.isFacebookConfigured
 import com.example.data.auth.onFacebookSignInClicked
 import com.example.data.auth.onGoogleSignInClicked
 import com.example.data.auth.onOAuthProviderSignInClicked
+import com.facebook.CallbackManager
+import com.facebook.FacebookSdk
+import com.facebook.login.LoginManager
 import com.example.localization.LocalMeldinStrings
 import com.example.localization.SupportedLanguages
 import com.example.ui.theme.ThemePreference
@@ -83,8 +88,20 @@ fun AuthScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var facebookSetupMessage by remember { mutableStateOf<String?>(null) }
+    val facebookConfigured = remember(context) { isFacebookConfigured(context) }
+    val facebookCallbackManager = remember(facebookConfigured) {
+        if (facebookConfigured) CallbackManager.Factory.create() else null
+    }
 
     val isBusy = activeProviderLoading != null || isEmailBusy
+
+    DisposableEffect(facebookCallbackManager) {
+        onDispose {
+            if (facebookCallbackManager != null && FacebookSdk.isFullyInitialized()) {
+                runCatching { LoginManager.getInstance().unregisterCallback(facebookCallbackManager) }
+            }
+        }
+    }
 
     // Resume any pending OAuth browser sign-in flow after process recreation.
     LaunchedEffect(Unit) {
@@ -310,16 +327,40 @@ fun AuthScreen(
 
                     ProviderLogoTile(
                         contentDescription = strings.signInWithFacebook,
-                        isLoading = false,
+                        isLoading = activeProviderLoading == AuthProviderIds.FACEBOOK,
                         enabled = !isBusy,
                         testTag = "facebook_sign_in_button",
                         modifier = Modifier.weight(1f),
                         logo = { FacebookBrandBadge(size = 27.dp) },
                         onClick = {
                             errorMessage = null
+                            if (facebookCallbackManager == null) {
+                                facebookSetupMessage =
+                                    "Facebook Login requires your Meta Developer credentials before it can open:\n" +
+                                        "1. Create an app at developers.facebook.com and enable Facebook Login.\n" +
+                                        "2. Add your Android package (${context.packageName}) and release/debug Key Hash.\n" +
+                                        "3. Enable Facebook in Firebase Console → Authentication → Sign-in method (App ID & App Secret).\n" +
+                                        "   OAuth Redirect URI: https://gen-lang-client-0262354371.firebaseapp.com/__/auth/handler\n" +
+                                        "4. Provide FACEBOOK_APP_ID and FACEBOOK_CLIENT_TOKEN in AI Studio Secrets, then rebuild."
+                                return@ProviderLogoTile
+                            }
+                            activeProviderLoading = AuthProviderIds.FACEBOOK
                             onFacebookSignInClicked(
                                 context = context,
+                                callbackManager = facebookCallbackManager,
+                                onAuthSuccess = {
+                                    activeProviderLoading = null
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    activeProviderLoading = null
+                                    errorMessage = msg
+                                },
+                                onAuthCancelled = {
+                                    activeProviderLoading = null
+                                },
                                 onConfigurationRequired = { msg ->
+                                    activeProviderLoading = null
                                     facebookSetupMessage = msg
                                 }
                             )

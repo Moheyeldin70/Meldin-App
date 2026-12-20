@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -20,6 +21,21 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val envProps = Properties()
+    val envFile = rootProject.file(".env")
+    if (envFile.exists()) {
+      envFile.inputStream().use { envProps.load(it) }
+    }
+    fun resolveFbValue(key: String): String {
+      val raw = (envProps.getProperty(key) ?: System.getenv(key) ?: "").trim()
+      return if (raw.startsWith("YOUR_", ignoreCase = true)) "" else raw
+    }
+    val fbAppId = resolveFbValue("FACEBOOK_APP_ID")
+    val fbClientToken = resolveFbValue("FACEBOOK_CLIENT_TOKEN")
+    resValue("string", "facebook_app_id", fbAppId)
+    resValue("string", "facebook_client_token", fbClientToken)
+    resValue("string", "fb_login_protocol_scheme", if (fbAppId.isNotBlank()) "fb$fbAppId" else "fb0")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -62,6 +78,7 @@ android {
   buildFeatures {
     compose = true
     buildConfig = true
+    resValues = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
@@ -115,6 +132,7 @@ dependencies {
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
+  implementation(libs.facebook.login)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

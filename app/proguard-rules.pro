@@ -55,3 +55,7 @@
 # Media3 / ExoPlayer (if used transitively)
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
+
+# Meta Facebook Login SDK
+-keep class com.facebook.** { *; }
+-dontwarn com.facebook.**

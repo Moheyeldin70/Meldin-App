@@ -4,8 +4,17 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
+import androidx.activity.result.ActivityResultRegistryOwner
+import com.example.BuildConfig
+import com.facebook.CallbackManager
+import com.facebook.FacebookCallback
+import com.facebook.FacebookException
+import com.facebook.FacebookSdk
+import com.facebook.login.LoginManager
+import com.facebook.login.LoginResult
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseTooManyRequestsException
+import com.google.firebase.auth.FacebookAuthProvider
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
@@ -172,22 +181,61 @@ fun onOAuthProviderSignInClicked(
     }
 }
 
+private fun sanitizeCredential(raw: String?): String {
+    val trimmed = raw?.trim().orEmpty()
+    return if (trimmed.isBlank() || trimmed.startsWith("YOUR_", ignoreCase = true)) "" else trimmed
+}
+
+private fun resolveFacebookCredentials(context: Context): Pair<String, String> {
+    val resAppId = context.resources.getIdentifier("facebook_app_id", "string", context.packageName)
+        .takeIf { it != 0 }
+        ?.let { runCatching { context.getString(it) }.getOrNull() }
+    val resClientToken = context.resources.getIdentifier("facebook_client_token", "string", context.packageName)
+        .takeIf { it != 0 }
+        ?.let { runCatching { context.getString(it) }.getOrNull() }
+
+    val appId = sanitizeCredential(BuildConfig.FACEBOOK_APP_ID).ifBlank { sanitizeCredential(resAppId) }
+    val clientToken = sanitizeCredential(BuildConfig.FACEBOOK_CLIENT_TOKEN).ifBlank { sanitizeCredential(resClientToken) }
+    return appId to clientToken
+}
+
 /**
- * Checks whether Facebook Login credentials are configured in Android string resources
- * (`facebook_app_id` and `facebook_client_token`). Without valid Meta credentials,
- * displays honest setup instructions rather than initializing an unconfigured SDK.
+ * Checks whether valid Facebook Login credentials are configured via Secrets / BuildConfig
+ * or generated string resources (`facebook_app_id` and `facebook_client_token`).
  */
 fun isFacebookConfigured(context: Context): Boolean {
-    val appIdRes = context.resources.getIdentifier("facebook_app_id", "string", context.packageName)
-    val tokenRes = context.resources.getIdentifier("facebook_client_token", "string", context.packageName)
-    if (appIdRes == 0 || tokenRes == 0) return false
-    val appId = runCatching { context.getString(appIdRes) }.getOrNull().orEmpty()
-    val clientToken = runCatching { context.getString(tokenRes) }.getOrNull().orEmpty()
+    val (appId, clientToken) = resolveFacebookCredentials(context)
     return appId.isNotBlank() && clientToken.isNotBlank()
+}
+
+private fun ensureFacebookSdkInitialized(context: Context): Boolean {
+    val (appId, clientToken) = resolveFacebookCredentials(context)
+    if (appId.isBlank() || clientToken.isBlank()) return false
+    return runCatching {
+        FacebookSdk.setApplicationId(appId)
+        FacebookSdk.setClientToken(clientToken)
+        FacebookSdk.setAutoInitEnabled(true)
+        FacebookSdk.setAutoLogAppEventsEnabled(false)
+        FacebookSdk.setAdvertiserIDCollectionEnabled(false)
+        if (!FacebookSdk.isInitialized()) {
+            @Suppress("DEPRECATION")
+            FacebookSdk.sdkInitialize(context.applicationContext)
+        }
+        if (!FacebookSdk.isFullyInitialized()) {
+            FacebookSdk.fullyInitialize()
+        }
+        FacebookSdk.isFullyInitialized()
+    }.onFailure { e ->
+        Log.e(MULTI_AUTH_TAG, "Failed to initialize Facebook SDK", e)
+    }.getOrDefault(false)
 }
 
 fun onFacebookSignInClicked(
     context: Context,
+    callbackManager: CallbackManager,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    onAuthCancelled: () -> Unit = {},
     onConfigurationRequired: (String) -> Unit
 ) {
     if (!isFacebookConfigured(context)) {
@@ -197,13 +245,59 @@ fun onFacebookSignInClicked(
                 "2. Add your Android package (${context.packageName}) and release/debug Key Hash.\n" +
                 "3. Enable Facebook in Firebase Console → Authentication → Sign-in method (App ID & App Secret).\n" +
                 "   OAuth Redirect URI: $FIREBASE_AUTH_REDIRECT_URL\n" +
-                "4. Provide FACEBOOK_APP_ID and FACEBOOK_CLIENT_TOKEN in AI Studio Secrets so the Facebook Login SDK can be activated."
+                "4. Provide FACEBOOK_APP_ID and FACEBOOK_CLIENT_TOKEN in AI Studio Secrets, then rebuild."
         )
         return
     }
-    onConfigurationRequired(
-        "Facebook credentials were detected, but the Facebook Login SDK needs to be enabled in app/build.gradle.kts and AndroidManifest.xml."
+
+    if (!ensureFacebookSdkInitialized(context)) {
+        onAuthError("Failed to initialize Facebook Login SDK. Verify FACEBOOK_APP_ID and FACEBOOK_CLIENT_TOKEN.")
+        return
+    }
+
+    val activity = context.resolveActivity()
+    val registryOwner = activity as? ActivityResultRegistryOwner
+    if (registryOwner == null) {
+        onAuthError("Unable to open Facebook Login on this screen.")
+        return
+    }
+
+    val loginManager = LoginManager.getInstance()
+    loginManager.unregisterCallback(callbackManager)
+    loginManager.registerCallback(
+        callbackManager,
+        object : FacebookCallback<LoginResult> {
+            override fun onSuccess(result: LoginResult) {
+                val credential = FacebookAuthProvider.getCredential(result.accessToken.token)
+                Firebase.auth.signInWithCredential(credential)
+                    .addOnSuccessListener { onAuthSuccess() }
+                    .addOnFailureListener { e ->
+                        Log.e(MULTI_AUTH_TAG, "Firebase Facebook credential sign-in failed", e)
+                        onAuthError(formatProviderAuthError("Facebook", e, isOAuthWebProvider = true))
+                    }
+            }
+
+            override fun onCancel() {
+                onAuthCancelled()
+            }
+
+            override fun onError(error: FacebookException) {
+                Log.e(MULTI_AUTH_TAG, "Facebook SDK login failed", error)
+                onAuthError(formatProviderAuthError("Facebook", error, isOAuthWebProvider = true))
+            }
+        }
     )
+
+    runCatching {
+        loginManager.logInWithReadPermissions(
+            registryOwner,
+            callbackManager,
+            listOf("email", "public_profile")
+        )
+    }.onFailure { e ->
+        Log.e(MULTI_AUTH_TAG, "Failed launching Facebook Login flow", e)
+        onAuthError(formatProviderAuthError("Facebook", e, isOAuthWebProvider = true))
+    }
 }
 
 fun signInWithEmailPassword(
