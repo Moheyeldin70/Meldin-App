@@ -35,8 +35,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.SettingsBrightness
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Verified
@@ -120,6 +122,13 @@ fun AccountScreen(
     onDeletePost: (String) -> Unit,
     onPublishStarterPack: () -> Unit,
     onAccountSwitched: () -> Unit,
+    userProfile: com.example.data.model.UserProfile? = null,
+    unreadNotificationsCount: Int = 0,
+    onOpenVerification: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {},
+    onOpenLocationSettings: () -> Unit = {},
+    onOpenAdminHub: () -> Unit = {},
+    onEditProfile: (String, String, String, String, List<String>) -> Unit = { _, _, _, _, _ -> },
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -132,6 +141,7 @@ fun AccountScreen(
 
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showAdminDashboard by remember { mutableStateOf(false) }
+    var showEditProfileDialog by remember { mutableStateOf(false) }
     var switchError by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -203,7 +213,7 @@ fun AccountScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (isAdmin) {
+                        if (isAdmin || userProfile?.verified == true) {
                             Spacer(Modifier.width(6.dp))
                             Icon(
                                 imageVector = Icons.Filled.Verified,
@@ -220,11 +230,97 @@ fun AccountScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    userProfile?.let { p ->
+                        Text(
+                            text = "${formatCount(p.followersCount)} ${strings.followers} • ${formatCount(p.followingCount)} ${strings.following}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                IconButton(onClick = { showEditProfileDialog = true }) {
+                    Icon(Icons.Filled.Edit, contentDescription = strings.editProfile)
                 }
             }
         }
 
-        // Theme Mode Switcher (Palette 3752 Light & Palette 4191 Dark)
+        // Meldin 2.0 Quick Actions: Verification, Notifications, Local Discovery
+        Surface(
+            onClick = onOpenVerification,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("open_verification_center")
+        ) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Verified, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(strings.requestVerification, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (userProfile?.verified == true || isAdmin) strings.statusApproved else strings.verificationSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                onClick = onOpenNotifications,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.weight(1f).testTag("account_notifications_button")
+            ) {
+                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(strings.notifications, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text(
+                            if (unreadNotificationsCount > 0) "$unreadNotificationsCount unread" else strings.noNotificationsYet,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            Surface(
+                onClick = onOpenLocationSettings,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.weight(1f).testTag("account_location_button")
+            ) {
+                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(strings.locationDiscovery, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text(
+                            strings.chooseCountry,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        // Theme Mode Switcher
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainer,
             shape = RoundedCornerShape(20.dp),
@@ -321,9 +417,11 @@ fun AccountScreen(
             }
         }
 
-        // Password-Protected Admin Dashboard Entry
+        // Admin Hub Entry (server-verified authorization)
         Surface(
-            onClick = { showAdminDashboard = true },
+            onClick = {
+                if (isAdmin) onOpenAdminHub() else showAdminDashboard = true
+            },
             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
             shape = RoundedCornerShape(20.dp),
             modifier = Modifier
@@ -454,6 +552,32 @@ fun AccountScreen(
                 showLanguageDialog = false
             },
             onDismiss = { showLanguageDialog = false }
+        )
+    }
+
+    if (showEditProfileDialog) {
+        var name by remember { mutableStateOf(userProfile?.displayName ?: userName) }
+        var username by remember { mutableStateOf(userProfile?.username.orEmpty()) }
+        var bio by remember { mutableStateOf(userProfile?.bio.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { showEditProfileDialog = false },
+            title = { Text(strings.editProfile) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(strings.fullNameLabel) }, singleLine = true)
+                    OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text(strings.usernameLabel) }, singleLine = true)
+                    OutlinedTextField(value = bio, onValueChange = { bio = it }, label = { Text(strings.bioLabel) }, minLines = 2)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onEditProfile(name, username, bio, userProfile?.countryCode.orEmpty(), userProfile?.interests.orEmpty())
+                    showEditProfileDialog = false
+                }) { Text(strings.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditProfileDialog = false }) { Text(strings.cancel) }
+            }
         )
     }
 

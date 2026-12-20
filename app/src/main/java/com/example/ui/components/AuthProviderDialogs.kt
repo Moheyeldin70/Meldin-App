@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +62,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -69,6 +71,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.auth.createAccountWithEmailPassword
 import com.example.data.auth.sendPasswordReset
 import com.example.data.auth.signInWithEmailPassword
@@ -151,20 +154,11 @@ internal fun FacebookBrandBadge(
     modifier: Modifier = Modifier,
     size: Dp = 26.dp
 ) {
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(Color(0xFF1877F2)),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = "f",
-            color = Color.White,
-            fontSize = (size.value * 0.68f).sp,
-            fontWeight = FontWeight.ExtraBold
-        )
-    }
+    Image(
+        painter = painterResource(id = R.drawable.ic_facebook_logo),
+        contentDescription = null,
+        modifier = modifier.size(size)
+    )
 }
 
 @Composable

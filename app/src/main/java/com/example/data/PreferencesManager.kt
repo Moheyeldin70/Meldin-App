@@ -3,8 +3,10 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.localization.SupportedLanguages
 import com.example.ui.theme.ThemePreference
@@ -19,6 +21,9 @@ class PreferencesManager(private val context: Context) {
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val LANGUAGE_CODE = stringPreferencesKey("language_code")
+        val COUNTRY_CODE = stringPreferencesKey("country_code")
+        val LOCATION_DISCOVERY_ENABLED = booleanPreferencesKey("location_discovery_enabled")
+        val USER_INTERESTS = stringSetPreferencesKey("user_interests")
     }
 
     val themePreference: Flow<ThemePreference> = context.dataStore.data.map { prefs ->
@@ -30,6 +35,18 @@ class PreferencesManager(private val context: Context) {
         prefs[Keys.LANGUAGE_CODE] ?: defaultDeviceLanguageCode()
     }
 
+    val countryCode: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[Keys.COUNTRY_CODE] ?: ""
+    }
+
+    val locationDiscoveryEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.LOCATION_DISCOVERY_ENABLED] ?: false
+    }
+
+    val userInterests: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[Keys.USER_INTERESTS] ?: emptySet()
+    }
+
     suspend fun setThemePreference(preference: ThemePreference) {
         context.dataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = preference.name
@@ -39,6 +56,24 @@ class PreferencesManager(private val context: Context) {
     suspend fun setLanguageCode(code: String) {
         context.dataStore.edit { prefs ->
             prefs[Keys.LANGUAGE_CODE] = code
+        }
+    }
+
+    suspend fun setCountryCode(code: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.COUNTRY_CODE] = code.trim().uppercase()
+        }
+    }
+
+    suspend fun setLocationDiscoveryEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LOCATION_DISCOVERY_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setUserInterests(interests: Set<String>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.USER_INTERESTS] = interests
         }
     }
 

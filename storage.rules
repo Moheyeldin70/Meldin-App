@@ -1,0 +1,48 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Deny everything by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        (request.auth.token.email == 'contact.meldin@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isValidImage() {
+      return request.resource.contentType.matches('image/(jpeg|png|webp|gif)') &&
+             request.resource.size <= 10 * 1024 * 1024;
+    }
+
+    function isValidVideo() {
+      return request.resource.contentType.matches('video/(mp4|webm|quicktime)') &&
+             request.resource.size <= 100 * 1024 * 1024;
+    }
+
+    // Public post media uploaded by authenticated authors
+    match /posts/{userId}/{postId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+                               request.auth.uid == userId &&
+                               (isValidImage() || isValidVideo());
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // Profile avatars
+    match /avatars/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+                               request.auth.uid == userId &&
+                               isValidImage();
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+    }
+  }
+}

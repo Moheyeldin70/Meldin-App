@@ -28,35 +28,61 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Server-verified admin check: supports Firebase Custom Claim (`admin: true`)
+    // AND verified platform owner email fallback. Never trusts client-side booleans.
     function isAdmin() {
-      return isSignedIn() &&
-             'email' in request.auth.token &&
-             'email_verified' in request.auth.token &&
-             request.auth.token.email == 'contact.meldin@gmail.com' &&
-             request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        (('admin' in request.auth.token) && request.auth.token.admin == true) ||
+        (
+          'email' in request.auth.token &&
+          'email_verified' in request.auth.token &&
+          request.auth.token.email == 'contact.meldin@gmail.com' &&
+          request.auth.token.email_verified == true
+        )
+      );
+    }
+
+    function isSuspended(uid) {
+      return exists(/databases/$(database)/documents/profiles/$(uid)) &&
+             get(/databases/$(database)/documents/profiles/$(uid)).data.get('suspended', false) == true;
+    }
+
+    function isProfileVerified(uid) {
+      return exists(/databases/$(database)/documents/profiles/$(uid)) &&
+             get(/databases/$(database)/documents/profiles/$(uid)).data.get('verified', false) == true;
     }
 
     function isValidContentType(t) {
       return t in ['LONG_VIDEO', 'SHORT_VIDEO', 'IMAGE', 'ARTICLE'];
     }
 
+    function isValidVerificationStatus(s) {
+      return s in [
+        'NOT_SUBMITTED',
+        'PENDING_REVIEW',
+        'UNDER_REVIEW',
+        'ADDITIONAL_INFO_REQUIRED',
+        'APPROVED',
+        'REJECTED'
+      ];
+    }
+
     function isValidCounterDelta(field) {
-      return !(field in incoming()) ||
-             (!(field in existing()) && incoming()[field] in [0, 1]) ||
-             ((field in existing()) && (
-               incoming()[field] == existing()[field] ||
-               incoming()[field] == existing()[field] + 1 ||
-               incoming()[field] == existing()[field] - 1
-             ));
+      let nextVal = request.resource.data.get(field, 0);
+      let prevVal = resource.data.get(field, 0);
+      return nextVal is int && nextVal >= 0 && (nextVal == prevVal || nextVal == prevVal + 1 || nextVal == prevVal - 1);
     }
 
     function isValidViewDelta() {
-      return !('viewsCount' in incoming()) ||
-             (!('viewsCount' in existing()) && incoming().viewsCount in [0, 1]) ||
-             (('viewsCount' in existing()) && (
-               incoming().viewsCount == existing().viewsCount ||
-               incoming().viewsCount == existing().viewsCount + 1
-             ));
+      let nextVal = request.resource.data.get('viewsCount', 0);
+      let prevVal = resource.data.get('viewsCount', 0);
+      return nextVal is int && nextVal >= 0 && (nextVal == prevVal || nextVal == prevVal + 1);
+    }
+
+    function isValidReportDelta() {
+      let nextVal = request.resource.data.get('reportCount', 0);
+      let prevVal = resource.data.get('reportCount', 0);
+      return nextVal is int && nextVal >= 0 && (nextVal == prevVal || nextVal == prevVal + 1);
     }
 
     // --- Validation Helpers ---
@@ -66,7 +92,16 @@ service cloud.firestore {
              data.type is string && isValidContentType(data.type) &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
              data.description is string && data.description.size() <= 1000 &&
-             data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+             (!('categoryId' in data) || (data.categoryId is string && data.categoryId.size() <= 80)) &&
+             (!('subcategoryIds' in data) || (data.subcategoryIds is list && data.subcategoryIds.size() <= 12)) &&
+             (!('subcategoryNames' in data) || (data.subcategoryNames is list && data.subcategoryNames.size() <= 12)) &&
+             (!('authorUsername' in data) || (data.authorUsername is string && data.authorUsername.size() <= 50)) &&
+             (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 500)) &&
+             (!('authorVerified' in data) || (data.authorVerified is bool)) &&
+             (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 8)) &&
+             (!('isEdited' in data) || (data.isEdited is bool)) &&
+             (!('moderationStatus' in data) || (data.moderationStatus in ['ACTIVE', 'UNDER_REVIEW', 'REMOVED'])) &&
              (!('bodyText' in data) || (data.bodyText is string && data.bodyText.size() <= 20000)) &&
              (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 350000)) &&
              (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 350000)) &&
@@ -77,7 +112,98 @@ service cloud.firestore {
              (!('savesCount' in data) || (data.savesCount is int && data.savesCount >= 0)) &&
              (!('sharesCount' in data) || (data.sharesCount is int && data.sharesCount >= 0)) &&
              (!('viewsCount' in data) || (data.viewsCount is int && data.viewsCount >= 0)) &&
-             (!('commentsCount' in data) || (data.commentsCount is int && data.commentsCount >= 0));
+             (!('commentsCount' in data) || (data.commentsCount is int && data.commentsCount >= 0)) &&
+             (!('reportCount' in data) || (data.reportCount is int && data.reportCount >= 0));
+    }
+
+    function isValidDraft(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.type is string && isValidContentType(data.type) &&
+             data.title is string && data.title.size() <= 160 &&
+             data.description is string && data.description.size() <= 1000 &&
+             (!('categoryId' in data) || (data.categoryId is string && data.categoryId.size() <= 80)) &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 80)) &&
+             (!('subcategoryIds' in data) || (data.subcategoryIds is list && data.subcategoryIds.size() <= 12)) &&
+             (!('subcategoryNames' in data) || (data.subcategoryNames is list && data.subcategoryNames.size() <= 12)) &&
+             (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 8)) &&
+             (!('languageTag' in data) || (data.languageTag is string && data.languageTag.size() <= 10)) &&
+             (!('bodyText' in data) || (data.bodyText is string && data.bodyText.size() <= 20000)) &&
+             (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 350000)) &&
+             (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 350000)) &&
+             (!('durationSeconds' in data) || (data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400));
+    }
+
+    function isValidProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('username' in data) || (data.username is string && data.username.size() <= 40)) &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 500)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 8)) &&
+             (!('verified' in data) || (data.verified is bool)) &&
+             (!('suspended' in data) || (data.suspended is bool)) &&
+             (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0)) &&
+             (!('followingCount' in data) || (data.followingCount is int && data.followingCount >= 0)) &&
+             (!('postsCount' in data) || (data.postsCount is int && data.postsCount >= 0)) &&
+             (!('interests' in data) || (data.interests is list && data.interests.size() <= 20)) &&
+             (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512));
+    }
+
+    function isValidCategory(data) {
+      return data.id is string && isValidId(data.id) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             (!('nameAr' in data) || (data.nameAr is string && data.nameAr.size() <= 80)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+             (!('iconName' in data) || (data.iconName is string && data.iconName.size() <= 40)) &&
+             (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000)) &&
+             (!('active' in data) || (data.active is bool)) &&
+             (!('subcategories' in data) || (data.subcategories is list && data.subcategories.size() <= 40));
+    }
+
+    function isValidVerificationApp(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 50 &&
+             data.bio is string && data.bio.size() <= 500 &&
+             data.reason is string && data.reason.size() >= 10 && data.reason.size() <= 1500 &&
+             (!('evidenceLinks' in data) || (data.evidenceLinks is list && data.evidenceLinks.size() <= 15)) &&
+             (!('additionalInfo' in data) || (data.additionalInfo is string && data.additionalInfo.size() <= 2000)) &&
+             data.status is string && isValidVerificationStatus(data.status) &&
+             (!('adminFeedback' in data) || (data.adminFeedback is string && data.adminFeedback.size() <= 1500)) &&
+             (!('requestedInfo' in data) || (data.requestedInfo is string && data.requestedInfo.size() <= 1500)) &&
+             (!('internalNotes' in data) || (data.internalNotes is string && data.internalNotes.size() <= 2000)) &&
+             (!('history' in data) || (data.history is list && data.history.size() <= 50)) &&
+             (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128));
+    }
+
+    function isValidNotification(data) {
+      return data.type is string && data.type in ['NEW_POST', 'NEW_FOLLOWER', 'VERIFICATION', 'INTERACTION', 'ACCOUNT', 'BROADCAST'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+             data.body is string && data.body.size() <= 600 &&
+             data.read is bool &&
+             (!('targetPostId' in data) || (data.targetPostId is string && data.targetPostId.size() <= 128)) &&
+             (!('targetUserId' in data) || (data.targetUserId is string && data.targetUserId.size() <= 128)) &&
+             (!('actorId' in data) || (data.actorId is string && data.actorId.size() <= 128)) &&
+             (!('actorName' in data) || (data.actorName is string && data.actorName.size() <= 80));
+    }
+
+    function isValidReport(data) {
+      return data.reporterId is string && data.reporterId.size() >= 1 && data.reporterId.size() <= 128 &&
+             data.targetType is string && data.targetType in ['POST', 'USER', 'COMMENT'] &&
+             data.targetId is string && isValidId(data.targetId) &&
+             data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 1000 &&
+             data.status is string && data.status in ['OPEN', 'RESOLVED', 'DISMISSED'] &&
+             (!('targetTitle' in data) || (data.targetTitle is string && data.targetTitle.size() <= 160)) &&
+             (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 1000)) &&
+             (!('resolvedBy' in data) || (data.resolvedBy is string && data.resolvedBy.size() <= 128));
+    }
+
+    function isValidAuditLog(data) {
+      return data.adminId is string && data.adminId.size() >= 1 && data.adminId.size() <= 128 &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+             data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 40 &&
+             data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+             (!('summary' in data) || (data.summary is string && data.summary.size() <= 500));
     }
 
     function isValidComment(data) {
@@ -85,7 +211,8 @@ service cloud.firestore {
              data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
-             (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 500));
+             (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 500)) &&
+             (!('authorVerified' in data) || (data.authorVerified is bool));
     }
 
     function isValidSavedPost(data) {
@@ -97,7 +224,7 @@ service cloud.firestore {
              (!('authorName' in data) || (data.authorName is string && data.authorName.size() <= 80)) &&
              (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 350000)) &&
              (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 350000)) &&
-             (!('category' in data) || (data.category is string && data.category.size() <= 50)) &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 80)) &&
              (!('durationSeconds' in data) || (data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400));
     }
 
@@ -106,7 +233,7 @@ service cloud.firestore {
              data.type is string && isValidContentType(data.type) &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
              data.description is string && data.description.size() <= 1000 &&
-             data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
              (!('bodyText' in data) || (data.bodyText is string && data.bodyText.size() <= 20000)) &&
              (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 350000)) &&
              (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 350000)) &&
@@ -121,26 +248,96 @@ service cloud.firestore {
 
     // --- Collection Rules ---
 
-    // Admin registry disabled: admin access is restricted exclusively to verified contact.meldin@gmail.com
+    // Legacy admin registry remains disabled; authorization uses custom claim `admin` or verified owner email.
     match /admins/{uid} {
       allow read, write: if false;
     }
 
-    // Published platform posts (public to signed-in users; writable only by admin, except atomic +/-1 counter updates)
+    // Public Creator Profiles
+    match /profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn();
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidProfile(incoming()) &&
+                       incoming().uid == request.auth.uid &&
+                       (!('verified' in incoming()) || incoming().verified == false || isAdmin()) &&
+                       (!('suspended' in incoming()) || incoming().suspended == false || isAdmin()) &&
+                       (!('followersCount' in incoming()) || incoming().followersCount == 0) &&
+                       (!('followingCount' in incoming()) || incoming().followingCount == 0) &&
+                       (!('postsCount' in incoming()) || incoming().postsCount == 0);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       (
+                         isAdmin() ||
+                         (
+                           isOwner(userId) &&
+                           incoming().get('verified', false) == existing().get('verified', false) &&
+                           incoming().get('suspended', false) == existing().get('suspended', false) &&
+                           isValidCounterDelta('followersCount') &&
+                           isValidCounterDelta('followingCount') &&
+                           isValidCounterDelta('postsCount')
+                         ) ||
+                         (
+                           // Other signed-in users may only atomically bump followersCount by +/-1 during follow/unfollow
+                           incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt']) &&
+                           isValidCounterDelta('followersCount')
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // Followers subcollection (mirror for fast follower listing)
+      match /followers/{followerId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(followerId);
+        allow list: if isSignedIn();
+
+        allow create: if isOwner(followerId) &&
+                         isValidId(userId) &&
+                         isValidId(followerId) &&
+                         followerId != userId &&
+                         incoming().followerId == request.auth.uid &&
+                         incoming().keys().hasAll(['followerId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['followerId', 'followerName', 'followerPhotoUrl', 'createdAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+        allow update: if false;
+        allow delete: if (isOwner(followerId) || isAdmin()) && isValidId(userId) && isValidId(followerId);
+      }
+    }
+
+    // Dynamic Hierarchical Category Taxonomy (read by all signed-in users, managed only by admins)
+    match /categories/{categoryId} {
+      allow get: if isSignedIn() && isValidId(categoryId);
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(categoryId) && isValidCategory(incoming()) && incoming().id == categoryId;
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // Published platform posts (OPEN publishing for any authenticated non-suspended user; verification is NOT required)
     match /posts/{postId} {
       allow get: if isSignedIn() && isValidId(postId);
       allow list: if isSignedIn() && existing().type in ['LONG_VIDEO', 'SHORT_VIDEO', 'IMAGE', 'ARTICLE'];
 
-      allow create: if isAdmin() &&
+      allow create: if isSignedIn() &&
+                       !isSuspended(request.auth.uid) &&
                        isValidId(postId) &&
                        isValidPost(incoming()) &&
                        incoming().authorId == request.auth.uid &&
+                       incoming().get('authorVerified', false) == (isAdmin() || isProfileVerified(request.auth.uid)) &&
+                       incoming().get('moderationStatus', 'ACTIVE') == 'ACTIVE' &&
                        incoming().keys().hasAll(['authorId', 'authorName', 'type', 'title', 'description', 'category', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly([
-                         'authorId', 'authorName', 'type', 'title', 'description',
-                         'bodyText', 'mediaUrl', 'thumbnailUrl', 'category',
-                         'durationSeconds', 'languageTag', 'likesCount', 'dislikesCount',
-                         'savesCount', 'sharesCount', 'viewsCount', 'commentsCount',
+                         'authorId', 'authorName', 'authorUsername', 'authorPhotoUrl', 'authorVerified',
+                         'type', 'title', 'description', 'bodyText', 'mediaUrl', 'thumbnailUrl',
+                         'category', 'categoryId', 'subcategoryIds', 'subcategoryNames',
+                         'durationSeconds', 'languageTag', 'countryCode', 'isEdited', 'moderationStatus',
+                         'likesCount', 'dislikesCount', 'savesCount', 'sharesCount',
+                         'viewsCount', 'commentsCount', 'reportCount',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
@@ -148,26 +345,46 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(postId) &&
-                       isValidPost(incoming()) &&
                        incoming().authorId == existing().authorId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        (
-                         isAdmin() ||
                          (
+                           isAdmin() &&
+                           isValidPost(incoming())
+                         ) ||
+                         (
+                           // Author editing own post content (cannot forge counters or verification badge)
+                           existing().authorId == request.auth.uid &&
+                           !isSuspended(request.auth.uid) &&
+                           incoming().get('authorVerified', false) == existing().get('authorVerified', false) &&
+                           incoming().get('moderationStatus', 'ACTIVE') == existing().get('moderationStatus', 'ACTIVE') &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'likesCount', 'dislikesCount', 'savesCount', 'sharesCount', 'viewsCount', 'commentsCount', 'updatedAt'
+                             'type', 'title', 'description', 'bodyText', 'mediaUrl', 'thumbnailUrl',
+                             'category', 'categoryId', 'subcategoryIds', 'subcategoryNames',
+                             'durationSeconds', 'languageTag', 'countryCode', 'isEdited', 'updatedAt'
+                           ]) &&
+                           isValidPost(incoming())
+                         ) ||
+                         (
+                           // Any signed-in user updating engagement counters atomically by +/-1
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'likesCount', 'dislikesCount', 'savesCount', 'sharesCount',
+                             'viewsCount', 'commentsCount', 'reportCount', 'updatedAt'
                            ]) &&
                            isValidCounterDelta('likesCount') &&
                            isValidCounterDelta('dislikesCount') &&
                            isValidCounterDelta('savesCount') &&
                            isValidCounterDelta('sharesCount') &&
                            isValidViewDelta() &&
-                           isValidCounterDelta('commentsCount')
+                           isValidCounterDelta('commentsCount') &&
+                           isValidReportDelta()
                          )
                        );
 
-      allow delete: if isAdmin() && isValidId(postId);
+      allow delete: if isSignedIn() &&
+                       isValidId(postId) &&
+                       (existing().authorId == request.auth.uid || isAdmin());
 
       // Comments subcollection
       match /comments/{commentId} {
@@ -175,14 +392,16 @@ service cloud.firestore {
         allow list: if isSignedIn() && existing().postId == postId;
 
         allow create: if isSignedIn() &&
+                         !isSuspended(request.auth.uid) &&
                          isValidId(postId) &&
                          isValidId(commentId) &&
                          isValidComment(incoming()) &&
                          incoming().userId == request.auth.uid &&
                          incoming().postId == postId &&
+                         incoming().get('authorVerified', false) == (isAdmin() || isProfileVerified(request.auth.uid)) &&
                          exists(/databases/$(database)/documents/posts/$(postId)) &&
                          incoming().keys().hasAll(['postId', 'userId', 'authorName', 'text', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['postId', 'userId', 'authorName', 'authorPhotoUrl', 'text', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['postId', 'userId', 'authorName', 'authorPhotoUrl', 'authorVerified', 'text', 'createdAt', 'updatedAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
@@ -218,7 +437,6 @@ service cloud.firestore {
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time;
 
         allow update: if false;
-
         allow delete: if isOwner(userId) && isValidId(postId) && isValidId(userId);
       }
 
@@ -237,11 +455,10 @@ service cloud.firestore {
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time;
 
         allow update: if false;
-
         allow delete: if isOwner(userId) && isValidId(postId) && isValidId(userId);
       }
 
-      // Per-user unique views subcollection (one authentic view per account per post)
+      // Per-user unique views subcollection
       match /views/{userId} {
         allow get: if isOwner(userId) && isValidId(postId) && isValidId(userId);
         allow list: if isOwner(userId);
@@ -258,6 +475,147 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if false;
       }
+    }
+
+    // Meldin Verification Applications
+    match /verification_applications/{appId} {
+      allow get: if isSignedIn() && isValidId(appId) &&
+                    (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(appId) &&
+                       isValidVerificationApp(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING_REVIEW' &&
+                       incoming().get('internalNotes', '') == '' &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isSignedIn() &&
+                       isValidId(appId) &&
+                       isValidVerificationApp(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isAdmin() ||
+                         (
+                           existing().userId == request.auth.uid &&
+                           existing().status == 'ADDITIONAL_INFO_REQUIRED' &&
+                           incoming().status == 'PENDING_REVIEW' &&
+                           incoming().get('internalNotes', '') == existing().get('internalNotes', '') &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'additionalInfo', 'evidenceLinks', 'status', 'history', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidId(appId);
+    }
+
+    // Content & Account Reports
+    match /reports/{reportId} {
+      allow get: if isAdmin() && isValidId(reportId);
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       isValidReport(incoming()) &&
+                       incoming().reporterId == request.auth.uid &&
+                       incoming().status == 'OPEN' &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+      allow update: if isAdmin() &&
+                       isValidId(reportId) &&
+                       isValidReport(incoming()) &&
+                       incoming().reporterId == existing().reporterId &&
+                       incoming().createdAt == existing().createdAt;
+
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // Immutable Admin Audit Logs
+    match /admin_audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(logId) &&
+                       isValidAuditLog(incoming()) &&
+                       incoming().adminId == request.auth.uid &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update, delete: if false;
+    }
+
+    // User Following List
+    match /users/{userId}/following/{targetId} {
+      allow get: if isOwner(userId) && isValidId(targetId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(targetId) &&
+                       userId != targetId &&
+                       incoming().targetId == targetId &&
+                       incoming().keys().hasAll(['targetId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['targetId', 'targetName', 'targetPhotoUrl', 'createdAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(targetId);
+    }
+
+    // User Drafts (strictly private to author before publishing publicly)
+    match /users/{userId}/drafts/{draftId} {
+      allow get: if isOwner(userId) && isValidId(draftId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(draftId) &&
+                       isValidDraft(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isOwner(userId) &&
+                       isValidId(draftId) &&
+                       isValidDraft(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow delete: if isOwner(userId) && isValidId(draftId);
+    }
+
+    // User Notifications
+    match /users/{userId}/notifications/{notifId} {
+      allow get: if isOwner(userId) && isValidId(notifId);
+      allow list: if isOwner(userId);
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidId(notifId) &&
+                       isValidNotification(incoming()) &&
+                       incoming().read == false &&
+                       (
+                         isAdmin() ||
+                         (
+                           incoming().type in ['NEW_POST', 'NEW_FOLLOWER', 'INTERACTION'] &&
+                           incoming().get('actorId', '') == request.auth.uid
+                         )
+                       ) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+      allow update: if isOwner(userId) &&
+                       isValidId(notifId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
+                       incoming().read is bool;
+
+      allow delete: if isOwner(userId) && isValidId(notifId);
+    }
+
+    // User Notification Preferences
+    match /users/{userId}/notification_prefs/{docId} {
+      allow get, list: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isValidId(docId);
+      allow delete: if isOwner(userId) && isValidId(docId);
     }
 
     // User personal library (saved posts)
@@ -279,7 +637,6 @@ service cloud.firestore {
                        incoming().savedAt is timestamp && incoming().savedAt <= request.time;
 
       allow update: if false;
-
       allow delete: if isOwner(userId) && isValidId(postId);
     }
 

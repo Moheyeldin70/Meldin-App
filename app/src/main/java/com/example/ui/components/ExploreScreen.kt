@@ -239,7 +239,11 @@ fun ContentFeedScreen(
             }
             is UiState.Success -> {
                 val tabPosts = remember(postsState.data, contentType) {
-                    postsState.data.filter { it.resolvedType() == contentType }
+                    postsState.data.filter {
+                        it.resolvedType() == contentType &&
+                            it.moderationStatus != "REMOVED" &&
+                            it.moderationStatus != "HIDDEN"
+                    }
                 }
                 val categories = remember(tabPosts) {
                     tabPosts.map { it.category }.filter { it.isNotBlank() }.distinct()
@@ -632,11 +636,13 @@ private fun ShortVideoReelFeed(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.width(5.dp))
-                        VerifiedBadgeIcon(
-                            contentDescription = strings.verifiedPublisher,
-                            size = 15.dp
-                        )
+                        if (post.authorVerified) {
+                            Spacer(Modifier.width(5.dp))
+                            VerifiedBadgeIcon(
+                                contentDescription = strings.verifiedPublisher,
+                                size = 15.dp
+                            )
+                        }
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -731,17 +737,23 @@ private fun ImageGalleryFeed(
                             onClick = { onToggleSave(post, isSaved) },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(8.dp)
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.55f))
+                                .padding(4.dp)
+                                .size(48.dp)
                         ) {
-                            Icon(
-                                imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                contentDescription = null,
-                                tint = if (isSaved) MaterialTheme.colorScheme.primary else Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.55f),
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                        contentDescription = if (isSaved) "Remove bookmark" else "Save post",
+                                        tint = if (isSaved) MaterialTheme.colorScheme.primary else Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -771,8 +783,10 @@ private fun ImageGalleryFeed(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            Spacer(Modifier.width(3.dp))
-                            VerifiedBadgeIcon(size = 13.dp)
+                            if (post.authorVerified) {
+                                Spacer(Modifier.width(3.dp))
+                                VerifiedBadgeIcon(size = 13.dp)
+                            }
                         }
                         Spacer(Modifier.height(6.dp))
                         Row(
@@ -929,11 +943,13 @@ private fun PostCardFooter(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                Spacer(Modifier.width(4.dp))
-                VerifiedBadgeIcon(
-                    contentDescription = strings.verifiedPublisher,
-                    size = 15.dp
-                )
+                if (post.authorVerified) {
+                    Spacer(Modifier.width(4.dp))
+                    VerifiedBadgeIcon(
+                        contentDescription = strings.verifiedPublisher,
+                        size = 15.dp
+                    )
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(

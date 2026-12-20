@@ -31,12 +31,19 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbDownOffAlt
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.ThumbUpOffAlt
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,12 +74,14 @@ import com.example.data.model.Post
 import com.example.data.model.UiState
 import com.example.localization.LocalMeldinStrings
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PostDetailDialog(
     post: Post,
     isLiked: Boolean,
     isDisliked: Boolean = false,
     isSaved: Boolean,
+    isFollowingAuthor: Boolean = false,
     commentsState: UiState<List<Comment>>,
     currentUserId: String,
     isAdmin: Boolean,
@@ -80,6 +89,9 @@ fun PostDetailDialog(
     onToggleDislike: () -> Unit = {},
     onToggleSave: () -> Unit,
     onSharePost: () -> Unit = {},
+    onOpenAuthorProfile: () -> Unit = {},
+    onToggleFollowAuthor: () -> Unit = {},
+    onReportPost: (String) -> Unit = {},
     onAddComment: (String) -> Unit,
     onDeleteComment: (String) -> Unit,
     onDismiss: () -> Unit
@@ -87,6 +99,7 @@ fun PostDetailDialog(
     val strings = LocalMeldinStrings.current
     val context = LocalContext.current
     var commentDraft by remember { mutableStateOf("") }
+    var showReportDialog by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -124,6 +137,12 @@ fun PostDetailDialog(
                             ContentTypeBadge(type = post.resolvedType())
                         }
                         Row {
+                            IconButton(
+                                onClick = { showReportDialog = true },
+                                modifier = Modifier.testTag("report_post_button")
+                            ) {
+                                Icon(Icons.Filled.Flag, contentDescription = strings.reportContent)
+                            }
                             IconButton(
                                 onClick = {
                                     sharePostContent(context, post, onSharePost)
@@ -266,9 +285,9 @@ fun PostDetailDialog(
 
                 item {
                     Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Surface(
                                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -279,6 +298,26 @@ fun PostDetailDialog(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            post.subcategoryNames.forEach { sub ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            if (post.isEdited) {
+                                Text(
+                                    text = strings.editedLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             if (post.durationSeconds > 0L) {
@@ -305,31 +344,42 @@ fun PostDetailDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable(onClick = onOpenAuthorProfile)
+                            ) {
                                 Text(
-                                    text = post.authorName.ifBlank { strings.verifiedPublisher },
+                                    text = post.authorName.ifBlank { "Meldin Member" },
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                Spacer(Modifier.width(5.dp))
-                                VerifiedBadgeIcon(
-                                    contentDescription = strings.verifiedPublisher,
-                                    size = 18.dp
-                                )
+                                if (post.authorVerified) {
+                                    Spacer(Modifier.width(5.dp))
+                                    VerifiedBadgeIcon(
+                                        contentDescription = strings.verifiedPublisher,
+                                        size = 18.dp
+                                    )
+                                }
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.Visibility,
-                                    contentDescription = strings.views,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = "${formatCount(post.viewsCount)} ${strings.views}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            if (post.authorId != currentUserId && post.authorId.isNotBlank()) {
+                                TextButton(onClick = onToggleFollowAuthor) {
+                                    Text(if (isFollowingAuthor) strings.following else strings.follow)
+                                }
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Visibility,
+                                        contentDescription = strings.views,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "${formatCount(post.viewsCount)} ${strings.views}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
 
@@ -346,11 +396,7 @@ fun PostDetailDialog(
                             Spacer(Modifier.height(16.dp))
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Spacer(Modifier.height(16.dp))
-                            Text(
-                                text = post.bodyText,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
+                            RichArticleBody(bodyText = post.bodyText)
                         }
 
                         Spacer(Modifier.height(18.dp))
@@ -470,7 +516,7 @@ fun PostDetailDialog(
                             items(commentsState.data, key = { it.id }) { comment ->
                                 CommentItemRow(
                                     comment = comment,
-                                    isVerifiedPublisher = isMeldinAuthor(comment.authorName, comment.userId, post.authorId),
+                                    isVerifiedPublisher = comment.authorVerified,
                                     canDelete = comment.userId == currentUserId || isAdmin,
                                     onDelete = { onDeleteComment(comment.id) }
                                 )
@@ -478,6 +524,96 @@ fun PostDetailDialog(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (showReportDialog) {
+        var reason by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showReportDialog = false },
+            title = { Text(strings.reportContent) },
+            text = {
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { if (it.length <= 1000) reason = it },
+                    placeholder = { Text(strings.reportReasonHint) },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onReportPost(reason.trim())
+                        showReportDialog = false
+                    },
+                    enabled = reason.trim().length >= 5
+                ) { Text(strings.reportContent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReportDialog = false }) { Text(strings.cancel) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun RichArticleBody(bodyText: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val lines = remember(bodyText) { bodyText.lines() }
+        var inCodeBlock = false
+        lines.forEach { rawLine ->
+            val line = rawLine.trimEnd()
+            when {
+                line.trim().startsWith("```") -> inCodeBlock = !inCodeBlock
+                inCodeBlock -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = line,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                line.startsWith("## ") -> Text(
+                    text = line.removePrefix("## "),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                line.startsWith("# ") -> Text(
+                    text = line.removePrefix("# "),
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                line.startsWith("> ") -> Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = line.removePrefix("> "),
+                        style = MaterialTheme.typography.bodyLarge.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+                line.startsWith("- ") -> Row(verticalAlignment = Alignment.Top) {
+                    Text("• ", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = line.removePrefix("- ").replace("**", "").replace("*", ""),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                line.isNotBlank() -> Text(
+                    text = line.replace("**", "").replace("*", ""),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
             }
         }
     }

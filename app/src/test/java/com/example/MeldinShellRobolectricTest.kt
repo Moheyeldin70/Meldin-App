@@ -4,16 +4,23 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.example.data.model.ContentType
+import com.example.data.model.FeedFilter
 import com.example.data.model.Post
-import com.example.data.model.PrivateItem
-import com.example.data.model.SavedPost
 import com.example.data.model.UiState
+import com.example.data.model.UserProfile
+import com.example.data.taxonomy.DefaultTaxonomy
 import com.example.localization.LocalMeldinStrings
 import com.example.localization.getStringsForLanguage
+import com.example.ui.components.HomeFeedScreen
+import com.example.ui.components.PublishScreen
+import com.example.ui.components.VerificationCenterDialog
 import com.example.ui.theme.MeldinTheme
 import com.example.ui.theme.ThemePreference
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,144 +35,123 @@ class MeldinShellRobolectricTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `authenticated shell renders all five bottom navigation tabs and account screen`() {
-        val samplePosts = listOf(
-            Post(
-                id = "lv1",
-                authorId = "u1",
-                authorName = "Meldin Creator",
-                type = ContentType.LONG_VIDEO.name,
-                title = "Long Form Film",
-                description = "Documentary",
-                category = "Design",
-                durationSeconds = 300L
-            ),
-            Post(
-                id = "sv1",
-                authorId = "u1",
-                authorName = "Meldin Creator",
-                type = ContentType.SHORT_VIDEO.name,
-                title = "Short Reel",
-                description = "Quick clip",
-                category = "Cinema",
-                durationSeconds = 30L
-            ),
-            Post(
-                id = "img1",
-                authorId = "u1",
-                authorName = "Meldin Creator",
-                type = ContentType.IMAGE.name,
-                title = "Warm Architecture",
-                description = "Photo",
-                category = "Photo"
-            ),
+    fun `home route constant and core screens render cleanly`() {
+        assertEquals("home", MeldinRoutes.ROUTE_HOME)
+        assertEquals("explore", MeldinRoutes.ROUTE_EXPLORE)
+        assertEquals("publish", MeldinRoutes.ROUTE_PUBLISH)
+        assertEquals("library", MeldinRoutes.ROUTE_LIBRARY)
+        assertEquals("account", MeldinRoutes.ROUTE_ACCOUNT)
+
+        val posts = listOf(
             Post(
                 id = "art1",
-                authorId = "u1",
-                authorName = "Meldin Creator",
+                authorId = "creator_1",
+                authorName = "Dr. Sara",
+                authorVerified = true,
                 type = ContentType.ARTICLE.name,
-                title = "Craft Essay",
-                description = "Essay",
-                bodyText = "Full article text",
-                category = "Editorial"
+                title = "Intro to Calculus",
+                description = "Derivatives made intuitive",
+                category = "Mathematics",
+                categoryId = "mathematics"
             )
         )
-        val savedPosts = listOf(
-            SavedPost(
-                id = "lv1",
-                postId = "lv1",
-                userId = "u1",
-                type = ContentType.LONG_VIDEO.name,
-                title = "Long Form Film",
-                authorName = "Meldin Creator"
-            )
-        )
-        val privateItems = listOf(
-            PrivateItem(
-                id = "p1",
-                userId = "u1",
-                type = ContentType.ARTICLE.name,
-                title = "Private Draft",
-                description = "Notes",
-                category = "Personal"
-            )
+        val profiles = listOf(
+            UserProfile(id = "creator_1", uid = "creator_1", displayName = "Dr. Sara", verified = true)
         )
 
         composeTestRule.setContent {
-            val strings = getStringsForLanguage("en")
-            CompositionLocalProvider(LocalMeldinStrings provides strings) {
+            CompositionLocalProvider(LocalMeldinStrings provides getStringsForLanguage("en")) {
                 MeldinTheme(themePreference = ThemePreference.LIGHT) {
-                    MeldinAuthenticatedScaffold(
-                        uid = "u1",
-                        displayName = "Test Member",
-                        userEmail = "member@example.com",
-                        photoUrl = null,
-                        isAdmin = false,
-                        isAdminUnlocked = false,
-                        adminConfig = null,
-                        postsState = UiState.Success(samplePosts),
-                        savedPostsState = UiState.Success(savedPosts),
-                        privateItemsState = UiState.Success(privateItems),
+                    HomeFeedScreen(
+                        currentUserId = "u1",
+                        postsState = UiState.Success(posts),
+                        profiles = profiles,
+                        followingIds = emptySet(),
+                        savedPostIds = emptySet(),
+                        likedPostIds = emptySet(),
+                        dislikedPostIds = emptySet(),
+                        feedFilter = FeedFilter.FOR_YOU,
+                        userInterests = emptySet(),
+                        selectedCountryCode = "EG",
+                        locationDiscoveryEnabled = false,
                         searchQuery = "",
-                        selectedCategory = null,
-                        isBusy = false,
-                        activePostId = null,
-                        activeCommentsState = UiState.Success(emptyList()),
-                        isActivePostLiked = false,
-                        themePreference = ThemePreference.LIGHT,
-                        currentLanguageCode = "en",
-                        onChangeTheme = {},
-                        onSelectLanguage = {},
+                        unreadNotificationsCount = 2,
+                        languageCode = "en",
+                        onSelectFilter = {},
                         onSearchQueryChange = {},
-                        onSelectCategory = {},
+                        onOpenNotifications = {},
+                        onOpenLocationSettings = {},
                         onOpenPost = {},
-                        onClosePost = {},
-                        onToggleSavePost = { _, _ -> },
-                        onToggleLikeActivePost = {},
-                        onAddComment = { _, _ -> },
-                        onDeleteComment = { _, _ -> },
-                        onCreatePrivateItem = { _, _, _, _, _, _, _, _, _ -> },
-                        onUpdatePrivateItem = { _, _, _, _, _, _, _, _, _, _ -> },
-                        onDeletePrivateItem = {},
-                        onVerifyAdminPassword = { _, _ -> },
-                        onSetAdminPassword = { _, _, _ -> },
-                        onLockAdmin = {},
-                        onPublishPost = { _, _, _, _, _, _, _, _, _, _ -> },
-                        onUpdatePost = { _, _, _, _, _, _, _, _, _, _ -> },
-                        onDeletePost = {},
-                        onPublishStarterPack = {},
-                        onAccountSwitched = {}
+                        onOpenCreatorProfile = {},
+                        onToggleFollow = {},
+                        onToggleLike = {},
+                        onToggleDislike = {},
+                        onToggleSave = { _, _ -> },
+                        onSharePost = {},
+                        onReportPost = {}
                     )
                 }
             }
         }
 
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("nav_${MeldinRoutes.ROUTE_LONG_VIDEOS}").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("post_card_lv1").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Intro to Calculus").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_notifications_button").assertIsDisplayed()
+    }
 
-        composeTestRule.onNodeWithTag("nav_${MeldinRoutes.ROUTE_SHORT_VIDEOS}").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("short_reel_sv1").assertIsDisplayed()
+    @Test
+    fun `open publish screen renders compose, drafts, and my publications tabs`() {
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalMeldinStrings provides getStringsForLanguage("en")) {
+                MeldinTheme(themePreference = ThemePreference.LIGHT) {
+                    PublishScreen(
+                        categories = DefaultTaxonomy.categories,
+                        drafts = emptyList(),
+                        myPublishedPosts = emptyList(),
+                        editingPost = null,
+                        editingDraft = null,
+                        isSuspended = false,
+                        isBusy = false,
+                        defaultCountryCode = "EG",
+                        languageCode = "en",
+                        onPublishNew = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                        onUpdatePost = { _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                        onSaveDraft = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                        onDeleteDraft = {},
+                        onEditPost = {},
+                        onDeletePost = {},
+                        onEditDraft = {},
+                        onClearEditing = {}
+                    )
+                }
+            }
+        }
 
-        composeTestRule.onNodeWithTag("nav_${MeldinRoutes.ROUTE_IMAGES}").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("image_card_img1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("publish_title_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("save_draft_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("publish_submit_button").performScrollTo().assertIsDisplayed()
+    }
 
-        composeTestRule.onNodeWithTag("nav_${MeldinRoutes.ROUTE_ARTICLES}").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("article_card_art1").assertIsDisplayed()
+    @Test
+    fun `verification center dialog renders form for unverified users`() {
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalMeldinStrings provides getStringsForLanguage("en")) {
+                MeldinTheme(themePreference = ThemePreference.LIGHT) {
+                    VerificationCenterDialog(
+                        profile = UserProfile(id = "u1", uid = "u1", displayName = "Alex Learner"),
+                        applications = emptyList(),
+                        defaultFullName = "Alex Learner",
+                        isBusy = false,
+                        onSubmit = { _, _, _, _, _, _ -> },
+                        onSubmitAdditionalInfo = { _, _, _ -> },
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
 
-        composeTestRule.onNodeWithTag("nav_${MeldinRoutes.ROUTE_LIBRARY}").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("library_saved_tab").assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag("library_account_button").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("open_admin_dashboard").assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag("account_back_button").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("library_saved_tab").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Not Submitted").assertIsDisplayed()
     }
 }

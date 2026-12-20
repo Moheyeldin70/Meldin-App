@@ -48,8 +48,13 @@ class MeldinRepository(
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
-    suspend fun checkIsAdmin(uid: String, email: String?, isEmailVerified: Boolean): Boolean =
-        email.equals(OWNER_ADMIN_EMAIL, ignoreCase = true) && isEmailVerified
+    suspend fun checkIsAdmin(uid: String, email: String?, isEmailVerified: Boolean): Boolean {
+        val claimAdmin = runCatching {
+            val token = auth.currentUser?.getIdToken(false)?.await()
+            token?.claims?.get("admin") == true
+        }.getOrDefault(false)
+        return claimAdmin || (email.equals(OWNER_ADMIN_EMAIL, ignoreCase = true) && isEmailVerified)
+    }
 
     // -------------------------------------------------------------------------
     // Published Platform Posts
@@ -91,20 +96,27 @@ class MeldinRepository(
         thumbnailUrl: String,
         category: String,
         durationSeconds: Long,
-        languageTag: String
-    ): Result<Unit> {
+        languageTag: String,
+        categoryId: String = "",
+        subcategoryIds: List<String> = emptyList(),
+        subcategoryNames: List<String> = emptyList(),
+        authorUsername: String = "",
+        authorPhotoUrl: String = "",
+        authorVerified: Boolean = false,
+        countryCode: String = ""
+    ): Result<String> {
         var docPath = "posts"
         return try {
             val uid = requireUserId()
             val cleanTitle = title.trim()
             val cleanCategory = category.trim().ifEmpty { "General" }
-            val cleanAuthor = authorName.trim().ifEmpty { "Meldin Admin" }.take(80)
+            val cleanAuthor = authorName.trim().ifEmpty { "Meldin Member" }.take(80)
             require(cleanTitle.isNotEmpty() && cleanTitle.length <= 160) { "Title must be 1-160 characters." }
             require(description.length <= 1000) { "Description must be <= 1000 characters." }
             require(bodyText.length <= 20000) { "Article body must be <= 20000 characters." }
             require(mediaUrl.length <= 350000) { "Media data exceeds limit." }
             require(thumbnailUrl.length <= 350000) { "Thumbnail data exceeds limit." }
-            require(cleanCategory.length <= 50) { "Category must be 1-50 characters." }
+            require(cleanCategory.length <= 80) { "Category must be 1-80 characters." }
 
             val docRef = db.collection("posts").document()
             docPath = docRef.path
@@ -112,27 +124,36 @@ class MeldinRepository(
             val payload = mutableMapOf<String, Any>(
                 "authorId" to uid,
                 "authorName" to cleanAuthor,
+                "authorVerified" to authorVerified,
                 "type" to type.name,
                 "title" to cleanTitle,
                 "description" to description.trim(),
                 "category" to cleanCategory,
                 "durationSeconds" to durationSeconds.coerceIn(0L, 86400L),
                 "languageTag" to languageTag.take(10).ifBlank { "en" },
+                "moderationStatus" to "ACTIVE",
                 "likesCount" to 0L,
                 "dislikesCount" to 0L,
                 "savesCount" to 0L,
                 "sharesCount" to 0L,
                 "viewsCount" to 0L,
                 "commentsCount" to 0L,
+                "reportCount" to 0L,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (authorUsername.isNotBlank()) payload["authorUsername"] = authorUsername.trim().take(50)
+            if (authorPhotoUrl.isNotBlank()) payload["authorPhotoUrl"] = authorPhotoUrl.trim().take(500)
+            if (categoryId.isNotBlank()) payload["categoryId"] = categoryId.trim().take(80)
+            if (subcategoryIds.isNotEmpty()) payload["subcategoryIds"] = subcategoryIds.distinct().take(12)
+            if (subcategoryNames.isNotEmpty()) payload["subcategoryNames"] = subcategoryNames.distinct().take(12)
+            if (countryCode.isNotBlank()) payload["countryCode"] = countryCode.trim().uppercase().take(8)
             if (bodyText.isNotBlank()) payload["bodyText"] = bodyText.trim()
             if (mediaUrl.isNotBlank()) payload["mediaUrl"] = mediaUrl.trim()
             if (thumbnailUrl.isNotBlank()) payload["thumbnailUrl"] = thumbnailUrl.trim()
 
             docRef.set(payload).await()
-            Result.success(Unit)
+            Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -150,7 +171,11 @@ class MeldinRepository(
         mediaUrl: String,
         thumbnailUrl: String,
         category: String,
-        durationSeconds: Long
+        durationSeconds: Long,
+        categoryId: String = "",
+        subcategoryIds: List<String> = emptyList(),
+        subcategoryNames: List<String> = emptyList(),
+        countryCode: String = ""
     ): Result<Unit> {
         val docPath = "posts/$postId"
         return try {
@@ -160,17 +185,22 @@ class MeldinRepository(
             val cleanCategory = category.trim().ifEmpty { "General" }
             require(cleanTitle.isNotEmpty() && cleanTitle.length <= 160) { "Title must be 1-160 characters." }
 
-            val updates = mapOf(
+            val updates = mutableMapOf<String, Any>(
                 "type" to type.name,
                 "title" to cleanTitle,
                 "description" to description.trim().take(1000),
                 "bodyText" to bodyText.trim().take(20000),
                 "mediaUrl" to mediaUrl.trim().take(350000),
                 "thumbnailUrl" to thumbnailUrl.trim().take(350000),
-                "category" to cleanCategory.take(50),
+                "category" to cleanCategory.take(80),
                 "durationSeconds" to durationSeconds.coerceIn(0L, 86400L),
+                "isEdited" to true,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (categoryId.isNotBlank()) updates["categoryId"] = categoryId.trim().take(80)
+            updates["subcategoryIds"] = subcategoryIds.distinct().take(12)
+            updates["subcategoryNames"] = subcategoryNames.distinct().take(12)
+            if (countryCode.isNotBlank()) updates["countryCode"] = countryCode.trim().uppercase().take(8)
             db.document(docPath).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -210,7 +240,12 @@ class MeldinRepository(
                     "description" to "An editorial documentary exploring warm minimalism, kinetic typography, and thoughtful soundscapes in modern mobile software.",
                     "mediaUrl" to "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
                     "thumbnailUrl" to "https://images.unsplash.com/photo-1518770660439-4636190af475?w=1200&q=80",
-                    "category" to "Design",
+                    "category" to "Design & Architecture",
+                    "categoryId" to "design_architecture",
+                    "subcategoryIds" to listOf("des_ux", "des_typography"),
+                    "subcategoryNames" to listOf("UX & UI Design", "Typography"),
+                    "authorVerified" to true,
+                    "moderationStatus" to "ACTIVE",
                     "durationSeconds" to 420L,
                     "languageTag" to "en",
                     "likesCount" to 0L,
@@ -219,6 +254,7 @@ class MeldinRepository(
                     "sharesCount" to 0L,
                     "viewsCount" to 0L,
                     "commentsCount" to 0L,
+                    "reportCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ),
@@ -226,11 +262,16 @@ class MeldinRepository(
                     "authorId" to uid,
                     "authorName" to cleanAuthor,
                     "type" to ContentType.SHORT_VIDEO.name,
-                    "title" to "60s Amber Sunset Timelapse",
-                    "description" to "Golden hour light sweeping over desert ridges captured in vertical cinema format.",
+                    "title" to "How Thermodynamics Shapes Everyday Energy",
+                    "description" to "A quick visual breakdown of heat transfer and entropy across modern engineering.",
                     "mediaUrl" to "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
                     "thumbnailUrl" to "https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=900&q=80",
-                    "category" to "Cinema",
+                    "category" to "Physics",
+                    "categoryId" to "physics",
+                    "subcategoryIds" to listOf("phys_thermo"),
+                    "subcategoryNames" to listOf("Thermodynamics"),
+                    "authorVerified" to true,
+                    "moderationStatus" to "ACTIVE",
                     "durationSeconds" to 45L,
                     "languageTag" to "en",
                     "likesCount" to 0L,
@@ -239,6 +280,7 @@ class MeldinRepository(
                     "sharesCount" to 0L,
                     "viewsCount" to 0L,
                     "commentsCount" to 0L,
+                    "reportCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ),
@@ -246,11 +288,16 @@ class MeldinRepository(
                     "authorId" to uid,
                     "authorName" to cleanAuthor,
                     "type" to ContentType.IMAGE.name,
-                    "title" to "Terracotta Light Study No. 4",
-                    "description" to "Architectural shadows meeting warm sandstone and burnt orange geometry at dusk.",
+                    "title" to "Coastal Erosion & Geology Study",
+                    "description" to "Visual reference illustrating sedimentary strata and wave energy along limestone shorelines.",
                     "mediaUrl" to "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=1200&q=80",
                     "thumbnailUrl" to "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800&q=80",
-                    "category" to "Photography",
+                    "category" to "Geography & Earth Sciences",
+                    "categoryId" to "geography_earth",
+                    "subcategoryIds" to listOf("geo_geology"),
+                    "subcategoryNames" to listOf("Geology"),
+                    "authorVerified" to true,
+                    "moderationStatus" to "ACTIVE",
                     "durationSeconds" to 0L,
                     "languageTag" to "en",
                     "likesCount" to 0L,
@@ -259,6 +306,7 @@ class MeldinRepository(
                     "sharesCount" to 0L,
                     "viewsCount" to 0L,
                     "commentsCount" to 0L,
+                    "reportCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ),
@@ -266,11 +314,16 @@ class MeldinRepository(
                     "authorId" to uid,
                     "authorName" to cleanAuthor,
                     "type" to ContentType.ARTICLE.name,
-                    "title" to "Why Multilingual Craft Matters More Than Ever",
-                    "description" to "How right-to-left typography, localized pacing, and high-contrast warm palettes build truly global creative communities.",
-                    "bodyText" to "Great digital publishing feels native no matter which language you read first.\n\nWhen a reader switches between English, Arabic, Japanese, or Chinese, layout rhythm should adapt with zero friction. Mirroring directional layouts for RTL scripts while preserving clean visual hierarchy turns translation into hospitality.\n\nOn Meldin, every story, short reel, image study, and long-form film shares one cohesive editorial rhythm—warm paper tones in daylight, deep espresso obsidian after sunset, and vibrant orange highlights guiding attention cleanly.",
+                    "title" to "Why Multilingual Knowledge Sharing Matters",
+                    "description" to "How right-to-left typography, structured taxonomy, and open publishing connect learners worldwide.",
+                    "bodyText" to "## Global Learning Without Barriers\n\nGreat educational publishing feels native no matter which language you read first.\n\n- **Open access:** Anyone can contribute verified facts, tutorials, and research summaries.\n- **Clear taxonomy:** Organizing posts into disciplines and subcategories helps learners study efficiently.\n- **Multilingual rhythm:** Supporting English, Arabic RTL, Japanese, Chinese, and more widens access to knowledge.\n\n> Meaningful knowledge grows stronger when shared clearly across borders.",
                     "thumbnailUrl" to "https://images.unsplash.com/photo-1455390582262-044cdead277a?w=1200&q=80",
-                    "category" to "Editorial",
+                    "category" to "Languages",
+                    "categoryId" to "languages",
+                    "subcategoryIds" to listOf("lang_linguistics", "lang_translation"),
+                    "subcategoryNames" to listOf("Linguistics", "Translation"),
+                    "authorVerified" to true,
+                    "moderationStatus" to "ACTIVE",
                     "durationSeconds" to 0L,
                     "languageTag" to "en",
                     "likesCount" to 0L,
@@ -279,6 +332,7 @@ class MeldinRepository(
                     "sharesCount" to 0L,
                     "viewsCount" to 0L,
                     "commentsCount" to 0L,
+                    "reportCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -331,7 +385,8 @@ class MeldinRepository(
         postId: String,
         authorName: String,
         authorPhotoUrl: String?,
-        text: String
+        text: String,
+        authorVerified: Boolean = false
     ): Result<Unit> {
         val path = "posts/$postId/comments"
         return try {
@@ -345,6 +400,7 @@ class MeldinRepository(
                 "postId" to postId,
                 "userId" to uid,
                 "authorName" to authorName.trim().ifEmpty { "Reader" }.take(80),
+                "authorVerified" to authorVerified,
                 "text" to cleanText,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()

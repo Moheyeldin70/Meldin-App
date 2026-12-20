@@ -3,7 +3,7 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // =============================================================================
-// Palette 3752 — Light Mode (High-Contrast Warm Ivory & Vibrant Orange Accent)
+// Light Mode (High-Contrast Warm Ivory & Vibrant Orange Accent)
 // =============================================================================
 val LightPrimaryOrange = Color(0xFFFF6500)
 val LightOnPrimary = Color(0xFF181412) // 6.13:1 contrast on #FF6500
@@ -23,7 +23,7 @@ val LightOnTertiaryContainer = Color(0xFF0A330D)
 val LightIndigoAccent = Color(0xFF3949AB)
 val LightOnIndigoAccent = Color(0xFFFFFFFF)
 
-val LightBackground = Color(0xFFFFF7ED) // Palette 3752 Ivory
+val LightBackground = Color(0xFFFFF7ED) // Warm Ivory
 val LightOnBackground = Color(0xFF181412) // >16:1 contrast
 val LightSurface = Color(0xFFFFF7ED)
 val LightOnSurface = Color(0xFF181412)
@@ -38,7 +38,7 @@ val LightOutline = Color(0xFFB59E8E)
 val LightOutlineVariant = Color(0xFFE2D3C4)
 
 // =============================================================================
-// Palette 4191 — Dark Mode (Deep Espresso Charcoal & Warm Orange Accent)
+// Dark Mode (Deep Espresso Charcoal & Warm Orange Accent)
 // =============================================================================
 val DarkPrimaryOrange = Color(0xFFFF8A3D)
 val DarkOnPrimary = Color(0xFF181412) // 8.3:1 contrast on #FF8A3D
@@ -55,8 +55,8 @@ val DarkOnTertiary = Color(0xFF181412) // 5.9:1 contrast on #7986CB
 val DarkTertiaryContainer = Color(0xFF252D54)
 val DarkOnTertiaryContainer = Color(0xFFDDE2FF)
 
-val DarkBackground = Color(0xFF181412) // Palette 4191 Deep Charcoal
-val DarkOnBackground = Color(0xFFF5EBE0) // Palette 4191 Warm Cream (>14:1 contrast)
+val DarkBackground = Color(0xFF181412) // Deep Charcoal
+val DarkOnBackground = Color(0xFFF5EBE0) // Warm Cream (>14:1 contrast)
 val DarkSurface = Color(0xFF181412)
 val DarkOnSurface = Color(0xFFF5EBE0)
 val DarkSurfaceVariant = Color(0xFF2B2420)
