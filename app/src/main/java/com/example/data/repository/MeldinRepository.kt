@@ -5,6 +5,7 @@ import com.example.R
 import com.example.data.auth.SecurityHashUtil
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
+import com.example.data.media.MediaUploadHelper
 import com.example.data.model.AdminSecurityConfig
 import com.example.data.model.Comment
 import com.example.data.model.ContentType
@@ -238,7 +239,7 @@ class MeldinRepository(
                     "type" to ContentType.LONG_VIDEO.name,
                     "title" to "Designing Calm Digital Spaces",
                     "description" to "An editorial documentary exploring warm minimalism, kinetic typography, and thoughtful soundscapes in modern mobile software.",
-                    "mediaUrl" to "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+                    "mediaUrl" to MediaUploadHelper.STARTER_LONG_VIDEO_URL,
                     "thumbnailUrl" to "https://images.unsplash.com/photo-1518770660439-4636190af475?w=1200&q=80",
                     "category" to "Design & Architecture",
                     "categoryId" to "design_architecture",
@@ -264,7 +265,7 @@ class MeldinRepository(
                     "type" to ContentType.SHORT_VIDEO.name,
                     "title" to "How Thermodynamics Shapes Everyday Energy",
                     "description" to "A quick visual breakdown of heat transfer and entropy across modern engineering.",
-                    "mediaUrl" to "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+                    "mediaUrl" to MediaUploadHelper.STARTER_SHORT_VIDEO_URL,
                     "thumbnailUrl" to "https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=900&q=80",
                     "category" to "Physics",
                     "categoryId" to "physics",

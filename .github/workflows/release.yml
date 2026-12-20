@@ -56,10 +56,28 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           KEY_PASSWORD_SECRET: ${{ secrets.KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FACEBOOK_APP_ID: ${{ secrets.FACEBOOK_APP_ID }}
+          FACEBOOK_CLIENT_TOKEN: ${{ secrets.FACEBOOK_CLIENT_TOKEN }}
         run: |
+          decode_b64() {
+            local var_name="$1"
+            local raw="$2"
+            local out_file="$3"
+            local clean
+            clean="$(printf '%s' "$raw" | sed 's/^\xef\xbb\xbf//' | tr -d '[:space:]"' | tr -d "'" | sed 's/^data:[^;]*;base64,//' | tr '_-' '/+')"
+            local rem=$(( ${#clean} % 4 ))
+            if [ "$rem" -eq 2 ]; then clean="${clean}=="; elif [ "$rem" -eq 3 ]; then clean="${clean}="; fi
+            if ! printf '%s' "$clean" | base64 -d > "$out_file" 2>/dev/null || [ ! -s "$out_file" ]; then
+              echo "::error::Secret $var_name is not valid Base64 (length=${#clean}, rem=$rem). Re-encode the .keystore/.jks file with: base64 -w 0 <file> (Linux) or [Convert]::ToBase64String([IO.File]::ReadAllBytes('<file>')) (PowerShell) and paste the entire single line."
+              return 1
+            fi
+          }
+
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+            echo "Decoding DEBUG_KEYSTORE_BASE64 secret..."
+            decode_b64 "DEBUG_KEYSTORE_BASE64" "$DEBUG_KEYSTORE_BASE64" debug.keystore
           elif [ -f debug.keystore.base64 ]; then
+            echo "Using repository debug.keystore.base64..."
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
           else
             keytool -genkey -v -keystore debug.keystore \
@@ -69,6 +87,13 @@ jobs:
           fi
 
           [ -f .env ] || cp .env.example .env
+          if [ -n "$FACEBOOK_APP_ID" ]; then
+            sed -i "s|^FACEBOOK_APP_ID=.*|FACEBOOK_APP_ID=$FACEBOOK_APP_ID|" .env
+          fi
+          if [ -n "$FACEBOOK_CLIENT_TOKEN" ]; then
+            sed -i "s|^FACEBOOK_CLIENT_TOKEN=.*|FACEBOOK_CLIENT_TOKEN=$FACEBOOK_CLIENT_TOKEN|" .env
+          fi
+
           if [ ! -f app/google-services.json ]; then
             if [ -n "$GOOGLE_SERVICES_JSON" ]; then
               printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
@@ -79,12 +104,17 @@ jobs:
           fi
 
           REL_KS_B64="${ANDROID_KEYSTORE_BASE64:-$KEYSTORE_BASE64}"
+          REL_KS_NAME="ANDROID_KEYSTORE_BASE64"
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_BASE64" ]; then
+            REL_KS_NAME="KEYSTORE_BASE64"
+          fi
           REL_STORE_PW="${ANDROID_KEYSTORE_PASSWORD:-$STORE_PASSWORD_SECRET}"
           REL_KEY_PW="${ANDROID_KEY_PASSWORD:-$KEY_PASSWORD_SECRET}"
           REL_ALIAS="${ANDROID_KEY_ALIAS:-upload}"
 
           if [ -n "$REL_KS_B64" ] && [ -n "$REL_STORE_PW" ] && [ -n "$REL_KEY_PW" ]; then
-            printf '%s' "$REL_KS_B64" | tr -d '[:space:]' | base64 -d > "${{ github.workspace }}/my-upload-key.jks"
+            echo "Decoding $REL_KS_NAME secret..."
+            decode_b64 "$REL_KS_NAME" "$REL_KS_B64" "${{ github.workspace }}/my-upload-key.jks"
             echo "KEYSTORE_PATH=${{ github.workspace }}/my-upload-key.jks" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$REL_STORE_PW" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$REL_KEY_PW" >> "$GITHUB_ENV"
@@ -102,14 +132,28 @@ jobs:
         run: gradle :app:testDebugUnitTest --no-daemon --console=plain
 
       - name: Build Debug APK
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: ${{ github.event.inputs.tag_name || github.ref_name }}
         run: |
+          CLEAN_VER="$(printf '%s' "$VERSION_NAME" | sed 's/^v//')"
+          export VERSION_CODE=$(( VERSION_CODE + 1 ))
+          export VERSION_NAME="${CLEAN_VER:-2.0.0}"
+          echo "Building versionCode=$VERSION_CODE versionName=$VERSION_NAME"
           gradle :app:assembleDebug --no-daemon --console=plain
           mkdir -p artifacts
           cp "$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)" artifacts/Meldin-debug.apk
 
       - name: Build Signed Release APK & AAB
         if: env.RELEASE_SIGNING_READY == 'true'
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: ${{ github.event.inputs.tag_name || github.ref_name }}
         run: |
+          CLEAN_VER="$(printf '%s' "$VERSION_NAME" | sed 's/^v//')"
+          export VERSION_CODE=$(( VERSION_CODE + 1 ))
+          export VERSION_NAME="${CLEAN_VER:-2.0.0}"
+          echo "Building release versionCode=$VERSION_CODE versionName=$VERSION_NAME"
           gradle :app:assembleRelease :app:bundleRelease --no-daemon --console=plain
           cp "$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)" artifacts/Meldin-release.apk
           cp "$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)" artifacts/Meldin-release.aab

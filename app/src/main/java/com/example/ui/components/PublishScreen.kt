@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,12 +25,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
-import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Preview
@@ -37,14 +40,20 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -59,11 +68,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,6 +83,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.discovery.CountryCatalog
+import com.example.data.media.MediaUploadHelper
+import com.example.data.media.MediaUploadResult
 import com.example.data.model.CategoryItem
 import com.example.data.model.ContentType
 import com.example.data.model.DraftPost
@@ -172,6 +180,12 @@ fun PublishScreen(
     var countryExpanded by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
     var showPreview by remember { mutableStateOf(false) }
+    var isUploadingMedia by remember { mutableStateOf(false) }
+    var uploadProgress by remember { mutableFloatStateOf(0f) }
+    var uploadStatusMessage by remember { mutableStateOf<String?>(null) }
+    var uploadWarningMessage by remember { mutableStateOf<String?>(null) }
+    var localPreviewVideoUri by remember { mutableStateOf<String?>(null) }
+    val isArabic = languageCode == "ar"
 
     LaunchedEffect(editingPost, editingDraft) {
         if (editingPost != null) {
@@ -189,6 +203,9 @@ fun PublishScreen(
             )
             selectedSubIds = editingPost.subcategoryIds.toSet()
             selectedCountryCode = editingPost.countryCode
+            localPreviewVideoUri = null
+            uploadStatusMessage = null
+            uploadWarningMessage = null
         } else if (editingDraft != null) {
             selectedTab = 0
             contentType = editingDraft.resolvedType()
@@ -204,6 +221,12 @@ fun PublishScreen(
             )
             selectedSubIds = editingDraft.subcategoryIds.toSet()
             selectedCountryCode = editingDraft.countryCode.ifBlank { defaultCountryCode }
+            localPreviewVideoUri = if (
+                (editingDraft.resolvedType() == ContentType.LONG_VIDEO || editingDraft.resolvedType() == ContentType.SHORT_VIDEO) &&
+                MediaUploadHelper.isLocalOnlyUri(editingDraft.mediaUrl)
+            ) editingDraft.mediaUrl else null
+            uploadStatusMessage = null
+            uploadWarningMessage = null
         }
     }
 
@@ -216,6 +239,11 @@ fun PublishScreen(
         durationInput = "0"
         selectedSubIds = emptySet()
         validationError = null
+        isUploadingMedia = false
+        uploadProgress = 0f
+        uploadStatusMessage = null
+        uploadWarningMessage = null
+        localPreviewVideoUri = null
         onClearEditing()
     }
 
@@ -223,21 +251,129 @@ fun PublishScreen(
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val compressed = ImageCompressionHelper.encodeUriToDataUri(context, uri)
-                if (compressed != null) {
-                    if (contentType == ContentType.IMAGE) {
-                        mediaUrl = compressed
-                        if (thumbnailUrl.isBlank()) thumbnailUrl = compressed
-                    } else {
-                        thumbnailUrl = compressed
+                isUploadingMedia = true
+                uploadProgress = 0f
+                uploadWarningMessage = null
+                uploadStatusMessage = if (isArabic) "جارٍ رفع الصورة..." else "Uploading image..."
+                val result = MediaUploadHelper.uploadImageToStorage(context, uri) { p ->
+                    uploadProgress = p
+                }
+                val finalImageUrl = when (result) {
+                    is MediaUploadResult.Success -> {
+                        uploadStatusMessage = if (isArabic) "تم رفع الصورة سحابياً" else "Image uploaded to cloud storage"
+                        result.downloadUrl
+                    }
+                    else -> {
+                        val compressed = ImageCompressionHelper.encodeUriToDataUri(context, uri)
+                        if (compressed != null) {
+                            uploadStatusMessage = if (isArabic) {
+                                "تم ضغط الصورة وإرفاقها بنجاح"
+                            } else {
+                                "Image compressed and attached"
+                            }
+                        } else {
+                            uploadStatusMessage = null
+                            uploadWarningMessage = if (isArabic) {
+                                "تعذّر قراءة الصورة المختارة"
+                            } else {
+                                "Could not read selected image"
+                            }
+                        }
+                        compressed
                     }
                 }
+                if (finalImageUrl != null) {
+                    if (contentType == ContentType.IMAGE) {
+                        mediaUrl = finalImageUrl
+                        if (thumbnailUrl.isBlank()) thumbnailUrl = finalImageUrl
+                    } else {
+                        thumbnailUrl = finalImageUrl
+                    }
+                    validationError = null
+                }
+                isUploadingMedia = false
             }
         }
     }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) {
-            mediaUrl = uri.toString()
+            scope.launch {
+                isUploadingMedia = true
+                uploadProgress = 0f
+                uploadWarningMessage = null
+                validationError = null
+                uploadStatusMessage = if (isArabic) "جارٍ تحليل الفيديو..." else "Processing video..."
+
+                // Extract duration & thumbnail automatically from the picked video
+                val meta = MediaUploadHelper.extractVideoMetadata(context, uri)
+                if (meta.durationSeconds > 0L) {
+                    durationInput = meta.durationSeconds.toString()
+                }
+                if (thumbnailUrl.isBlank() && meta.thumbnailDataUri != null) {
+                    thumbnailUrl = meta.thumbnailDataUri
+                }
+                localPreviewVideoUri = uri.toString()
+
+                // Attempt real Firebase Storage upload
+                uploadStatusMessage = if (isArabic) "جارٍ رفع الفيديو..." else "Uploading video..."
+                when (val result = MediaUploadHelper.uploadVideoToStorage(context, uri) { p ->
+                    uploadProgress = p
+                }) {
+                    is MediaUploadResult.Success -> {
+                        mediaUrl = result.downloadUrl
+                        localPreviewVideoUri = null
+                        uploadStatusMessage = if (isArabic) {
+                            "تم رفع الفيديو بنجاح وجاهز للنشر"
+                        } else {
+                            "Video uploaded and ready to publish"
+                        }
+                        uploadWarningMessage = null
+                    }
+                    MediaUploadResult.StorageUnavailable -> {
+                        // Never save an expiring content:// photo picker URI into the public mediaUrl field
+                        if (MediaUploadHelper.isLocalOnlyUri(mediaUrl)) {
+                            mediaUrl = ""
+                        }
+                        uploadStatusMessage = null
+                        uploadWarningMessage = if (isArabic) {
+                            "خدمة رفع الفيديو السحابية (Firebase Storage) غير مفعّلة بعد في مشروع Firebase. يمكنك معاينة الفيديو بالأسفل، وللنشر العام فعّل Firebase Storage أو الصق رابط HTTPS مباشر (MP4/HLS)."
+                        } else {
+                            "Cloud video upload (Firebase Storage) is not enabled yet in Firebase Console. Preview works locally below; to publish publicly, enable Firebase Storage or paste a direct HTTPS MP4/HLS video URL."
+                        }
+                    }
+                    is MediaUploadResult.FileTooLarge -> {
+                        if (MediaUploadHelper.isLocalOnlyUri(mediaUrl)) {
+                            mediaUrl = ""
+                        }
+                        uploadStatusMessage = null
+                        uploadWarningMessage = if (isArabic) {
+                            "حجم الفيديو يتجاوز الحد المسموح (${result.maxMb} ميجابايت)."
+                        } else {
+                            "Video exceeds the ${result.maxMb} MB upload limit."
+                        }
+                    }
+                    MediaUploadResult.SignInRequired -> {
+                        uploadStatusMessage = null
+                        uploadWarningMessage = if (isArabic) {
+                            "سجّل الدخول أولاً لرفع الفيديو."
+                        } else {
+                            "Please sign in to upload videos."
+                        }
+                    }
+                    is MediaUploadResult.Failure -> {
+                        if (MediaUploadHelper.isLocalOnlyUri(mediaUrl)) {
+                            mediaUrl = ""
+                        }
+                        uploadStatusMessage = null
+                        uploadWarningMessage = if (isArabic) {
+                            "فشل رفع الفيديو: ${result.message}. يمكنك لصق رابط HTTPS مباشر بدلاً من ذلك."
+                        } else {
+                            "Video upload failed: ${result.message}. You can paste a direct HTTPS URL instead."
+                        }
+                    }
+                }
+                isUploadingMedia = false
+            }
         }
     }
 
@@ -373,7 +509,7 @@ fun PublishScreen(
                                 Icon(Icons.Filled.FormatItalic, contentDescription = "Italic")
                             }
                             IconButton(onClick = { bodyText = "$bodyText\n- List item" }) {
-                                Icon(Icons.Filled.FormatListBulleted, contentDescription = "Bullet list")
+                                Icon(Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = "Bullet list")
                             }
                             IconButton(onClick = { bodyText = "$bodyText\n> Quote" }) {
                                 Icon(Icons.Filled.FormatQuote, contentDescription = "Quote")
@@ -401,7 +537,8 @@ fun PublishScreen(
                         OutlinedButton(
                             onClick = {
                                 imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            }
+                            },
+                            enabled = !isUploadingMedia
                         ) {
                             Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -411,7 +548,8 @@ fun PublishScreen(
                             OutlinedButton(
                                 onClick = {
                                     videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                                }
+                                },
+                                enabled = !isUploadingMedia
                             ) {
                                 Icon(Icons.Filled.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -420,21 +558,144 @@ fun PublishScreen(
                         }
                     }
 
+                    if (isUploadingMedia) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = uploadStatusMessage ?: strings.loading,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (uploadProgress > 0f) {
+                                        Text(
+                                            text = "${(uploadProgress * 100).toInt()}%",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                if (uploadProgress > 0f && uploadProgress < 1f) {
+                                    LinearProgressIndicator(
+                                        progress = { uploadProgress },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                            }
+                        }
+                    } else if (uploadStatusMessage != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = uploadStatusMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+
+                    uploadWarningMessage?.let { warn ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Warning,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = warn,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+
                     if (!mediaUrl.startsWith("data:")) {
                         OutlinedTextField(
                             value = mediaUrl,
-                            onValueChange = { mediaUrl = it },
+                            onValueChange = {
+                                mediaUrl = it
+                                if (MediaUploadHelper.isRemoteMediaUrl(it)) {
+                                    localPreviewVideoUri = null
+                                    uploadWarningMessage = null
+                                }
+                                validationError = null
+                            },
                             label = { Text(strings.mediaUrlLabel) },
+                            placeholder = { Text("https://example.com/video.mp4") },
+                            trailingIcon = if (mediaUrl.isNotBlank()) {
+                                {
+                                    IconButton(onClick = { mediaUrl = ""; uploadStatusMessage = null }) {
+                                        Icon(Icons.Filled.Close, contentDescription = strings.delete)
+                                    }
+                                }
+                            } else null,
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("publish_media_url_input")
                         )
                     } else {
-                        Text(
-                            text = "Image attached (compressed for upload)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (isArabic) "تم إرفاق صورة مضغوطة جاهزة للنشر" else "Image attached (compressed for upload)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                IconButton(onClick = { mediaUrl = ""; uploadStatusMessage = null }) {
+                                    Icon(Icons.Filled.Close, contentDescription = strings.delete)
+                                }
+                            }
+                        }
                     }
 
                     if (!thumbnailUrl.startsWith("data:")) {
@@ -442,13 +703,53 @@ fun PublishScreen(
                             value = thumbnailUrl,
                             onValueChange = { thumbnailUrl = it },
                             label = { Text(strings.thumbnailUrlLabel) },
+                            trailingIcon = if (thumbnailUrl.isNotBlank()) {
+                                {
+                                    IconButton(onClick = { thumbnailUrl = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = strings.delete)
+                                    }
+                                }
+                            } else null,
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (isArabic) "تم تعيين صورة مصغّرة تلقائياً" else "Cover thumbnail attached",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                IconButton(onClick = { thumbnailUrl = "" }) {
+                                    Icon(Icons.Filled.Close, contentDescription = strings.delete)
+                                }
+                            }
+                        }
                     }
 
-                    if (thumbnailUrl.isNotBlank() || (contentType == ContentType.IMAGE && mediaUrl.isNotBlank())) {
+                    val activeVideoPreviewUrl = localPreviewVideoUri?.takeIf { it.isNotBlank() }
+                        ?: mediaUrl.takeIf { it.isNotBlank() && !it.startsWith("data:") }
+                    if ((contentType == ContentType.LONG_VIDEO || contentType == ContentType.SHORT_VIDEO) && activeVideoPreviewUrl != null) {
+                        MeldinVideoPlayer(
+                            mediaUrl = activeVideoPreviewUrl,
+                            thumbnailUrl = thumbnailUrl,
+                            autoPlay = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(if (contentType == ContentType.SHORT_VIDEO) 9f / 12f else 16f / 9f)
+                                .clip(RoundedCornerShape(14.dp))
+                        )
+                    } else if (thumbnailUrl.isNotBlank() || (contentType == ContentType.IMAGE && mediaUrl.isNotBlank())) {
                         MeldinImage(
                             url = thumbnailUrl.ifBlank { mediaUrl },
                             contentDescription = strings.preview,
@@ -534,27 +835,41 @@ fun PublishScreen(
                                 onClick = {
                                     val cat = selectedCategory
                                     val subNames = cat?.subcategories?.filter { it.id in selectedSubIds }?.map { it.name }.orEmpty()
-                                    onSaveDraft(
-                                        editingDraft?.id,
-                                        contentType,
-                                        title,
-                                        description,
-                                        bodyText,
-                                        mediaUrl,
-                                        thumbnailUrl,
-                                        cat?.resolvedId().orEmpty(),
-                                        cat?.name.orEmpty(),
-                                        selectedSubIds.toList(),
-                                        subNames,
-                                        durationInput.toLongOrNull() ?: 0L,
-                                        languageCode,
-                                        selectedCountryCode
-                                    ) {
-                                        resetForm()
-                                        selectedTab = 1
+                                    scope.launch {
+                                        val draftMediaUrl = if (
+                                            mediaUrl.isBlank() && !localPreviewVideoUri.isNullOrBlank()
+                                        ) {
+                                            MediaUploadHelper.copyMediaToInternalStorage(
+                                                context,
+                                                Uri.parse(localPreviewVideoUri),
+                                                subDir = "draft_media",
+                                                fallbackExtension = "mp4"
+                                            )?.toString().orEmpty()
+                                        } else {
+                                            mediaUrl
+                                        }
+                                        onSaveDraft(
+                                            editingDraft?.id,
+                                            contentType,
+                                            title,
+                                            description,
+                                            bodyText,
+                                            draftMediaUrl,
+                                            thumbnailUrl,
+                                            cat?.resolvedId().orEmpty(),
+                                            cat?.name.orEmpty(),
+                                            selectedSubIds.toList(),
+                                            subNames,
+                                            durationInput.toLongOrNull() ?: 0L,
+                                            languageCode,
+                                            selectedCountryCode
+                                        ) {
+                                            resetForm()
+                                            selectedTab = 1
+                                        }
                                     }
                                 },
-                                enabled = !isBusy,
+                                enabled = !isBusy && !isUploadingMedia,
                                 modifier = Modifier.weight(1f).height(48.dp).testTag("save_draft_button")
                             ) {
                                 Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -568,11 +883,19 @@ fun PublishScreen(
                         onClick = {
                             val cat = selectedCategory
                             if (title.isBlank()) {
-                                validationError = "Title is required."
+                                validationError = if (isArabic) "العنوان مطلوب." else "Title is required."
                                 return@Button
                             }
                             if (cat == null) {
                                 validationError = strings.selectCategoryRequired
+                                return@Button
+                            }
+                            if (MediaUploadHelper.isLocalOnlyUri(mediaUrl)) {
+                                validationError = if (isArabic) {
+                                    "لا يمكن نشر رابط محلي من الجهاز (content://) للعامة. ارفع الملف سحابياً بعد تفعيل Firebase Storage أو الصق رابط HTTPS مباشر."
+                                } else {
+                                    "Local device URIs (content://) cannot be published publicly. Enable Firebase Storage to upload or paste a direct HTTPS media URL."
+                                }
                                 return@Button
                             }
                             validationError = null
@@ -592,13 +915,13 @@ fun PublishScreen(
                                 ) { resetForm() }
                             }
                         },
-                        enabled = !isBusy && !isSuspended,
+                        enabled = !isBusy && !isSuspended && !isUploadingMedia,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
                             .testTag("publish_submit_button")
                     ) {
-                        if (isBusy) {
+                        if (isBusy || isUploadingMedia) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary)
                         } else {
                             Text(

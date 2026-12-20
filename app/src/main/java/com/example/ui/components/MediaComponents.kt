@@ -4,11 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.MediaPlayer
 import android.net.Uri
 import android.util.Base64
-import android.widget.MediaController
-import android.widget.VideoView
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.annotation.OptIn
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
@@ -39,31 +38,44 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import com.example.data.media.MediaUploadHelper
 import com.example.data.model.ContentType
 import com.example.data.model.Post
 import com.example.localization.LocalMeldinStrings
@@ -139,9 +151,12 @@ fun MeldinImage(
             MeldinMediaPlaceholder(fallbackType = fallbackType, modifier = modifier)
         }
     } else if (url.isNotBlank()) {
+        val modelData: Any = remember(url) {
+            if (url.startsWith("content://") || url.startsWith("file://")) Uri.parse(url) else url
+        }
         SubcomposeAsyncImage(
             model = ImageRequest.Builder(context)
-                .data(url)
+                .data(modelData)
                 .crossfade(true)
                 .build(),
             contentDescription = contentDescription,
@@ -213,6 +228,7 @@ fun MeldinMediaPlaceholder(
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 fun MeldinVideoPlayer(
     mediaUrl: String,
@@ -222,27 +238,20 @@ fun MeldinVideoPlayer(
 ) {
     val context = LocalContext.current
     val strings = LocalMeldinStrings.current
-    var isPlaying by remember(mediaUrl) { mutableStateOf(autoPlay) }
-    var isPrepared by remember(mediaUrl) { mutableStateOf(false) }
-    var hasError by remember(mediaUrl) { mutableStateOf(false) }
-    var reloadNonce by remember { mutableStateOf(0) }
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val resolvedUrl = remember(mediaUrl) { MediaUploadHelper.resolvePlayableVideoUrl(mediaUrl) }
+    val isLocalUri = remember(resolvedUrl) { MediaUploadHelper.isLocalOnlyUri(resolvedUrl) }
 
-    DisposableEffect(mediaUrl, reloadNonce) {
-        onDispose {
-            try {
-                videoViewRef?.stopPlayback()
-            } catch (_: Exception) {
-            }
-        }
-    }
+    var shouldLoadPlayer by remember(resolvedUrl, autoPlay) { mutableStateOf(autoPlay) }
+    var reloadNonce by remember(resolvedUrl) { mutableIntStateOf(0) }
+    var isBuffering by remember(resolvedUrl, reloadNonce) { mutableStateOf(autoPlay) }
+    var errorDetail by remember(resolvedUrl, reloadNonce) { mutableStateOf<String?>(null) }
 
     Box(
-        modifier = modifier
-            .background(Color.Black),
+        modifier = modifier.background(Color.Black),
         contentAlignment = Alignment.Center
     ) {
-        if (mediaUrl.isBlank() || hasError) {
+        if (resolvedUrl.isBlank()) {
             if (thumbnailUrl.isNotBlank()) {
                 MeldinImage(
                     url = thumbnailUrl,
@@ -256,156 +265,209 @@ fun MeldinVideoPlayer(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-
-            if (mediaUrl.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.58f))
-                        .padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = strings.videoPlaybackUnavailable,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White,
-                            textAlign = TextAlign.Center
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    hasError = false
-                                    isPrepared = false
-                                    reloadNonce++
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                )
-                            ) {
-                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(strings.retry)
-                            }
-                            if (mediaUrl.startsWith("http")) {
-                                Button(
-                                    onClick = {
-                                        runCatching {
-                                            context.startActivity(
-                                                Intent(Intent.ACTION_VIEW, Uri.parse(mediaUrl))
-                                            )
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color.White.copy(alpha = 0.2f),
-                                        contentColor = Color.White
-                                    )
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(strings.openLink)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            AndroidView(
-                factory = { ctx ->
-                    VideoView(ctx).apply {
-                        videoViewRef = this
-                        val controller = MediaController(ctx)
-                        controller.setAnchorView(this)
-                        setMediaController(controller)
-                        setOnPreparedListener { mp: MediaPlayer ->
-                            isPrepared = true
-                            mp.isLooping = true
-                            if (autoPlay || isPlaying) {
-                                start()
-                                isPlaying = true
-                            }
-                        }
-                        setOnErrorListener { _, _, _ ->
-                            hasError = true
-                            isPrepared = false
-                            true
-                        }
-                        setVideoURI(Uri.parse(mediaUrl))
-                    }
-                },
-                update = { view ->
-                    if (view.tag != "$mediaUrl#$reloadNonce") {
-                        view.tag = "$mediaUrl#$reloadNonce"
-                        isPrepared = false
-                        view.setVideoURI(Uri.parse(mediaUrl))
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-
-            if (!isPrepared && thumbnailUrl.isNotBlank()) {
+        } else if (!shouldLoadPlayer) {
+            if (thumbnailUrl.isNotBlank()) {
                 MeldinImage(
                     url = thumbnailUrl,
-                    contentDescription = null,
+                    contentDescription = "Video thumbnail",
                     modifier = Modifier.fillMaxSize(),
                     fallbackType = ContentType.LONG_VIDEO
                 )
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(36.dp)
+            } else {
+                MeldinMediaPlaceholder(
+                    fallbackType = ContentType.LONG_VIDEO,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
-
-            if (isPrepared && !isPlaying) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.28f))
+                    .clickable {
+                        errorDetail = null
+                        isBuffering = true
+                        shouldLoadPlayer = true
+                    }
+                    .testTag("video_play_overlay"),
+                contentAlignment = Alignment.Center
+            ) {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clickable {
-                            videoViewRef?.start()
-                            isPlaying = true
-                        }
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.size(68.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Filled.PlayArrow,
                             contentDescription = "Play",
                             tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(38.dp)
                         )
                     }
                 }
-            } else if (isPrepared) {
-                IconButton(
-                    onClick = {
-                        videoViewRef?.let { v ->
-                            if (v.isPlaying) {
-                                v.pause()
-                                isPlaying = false
-                            } else {
-                                v.start()
-                                isPlaying = true
+            }
+        } else if (errorDetail != null) {
+            if (thumbnailUrl.isNotBlank()) {
+                MeldinImage(
+                    url = thumbnailUrl,
+                    contentDescription = strings.videoPlaybackUnavailable,
+                    modifier = Modifier.fillMaxSize(),
+                    fallbackType = ContentType.LONG_VIDEO
+                )
+            } else {
+                MeldinMediaPlaceholder(
+                    fallbackType = ContentType.LONG_VIDEO,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (isLocalUri) {
+                            "Local video is unavailable on this device or its permission expired."
+                        } else {
+                            strings.videoPlaybackUnavailable
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
+                    errorDetail?.takeIf { it.isNotBlank() && !isLocalUri }?.let { detail ->
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.78f),
+                            textAlign = TextAlign.Center,
+                            maxLines = 2
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                errorDetail = null
+                                isBuffering = true
+                                reloadNonce++
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.testTag("video_retry_button")
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.retry)
+                        }
+                        if (MediaUploadHelper.isRemoteMediaUrl(resolvedUrl)) {
+                            Button(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(resolvedUrl))
+                                        )
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White.copy(alpha = 0.22f),
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.openLink)
                             }
                         }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = Color.White
-                    )
+                    }
                 }
+            }
+        } else {
+            val exoPlayer = remember(context, resolvedUrl, reloadNonce) {
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build()
+                ExoPlayer.Builder(context)
+                    .setAudioAttributes(audioAttrs, true)
+                    .setHandleAudioBecomingNoisy(true)
+                    .build()
+                    .apply {
+                        repeatMode = Player.REPEAT_MODE_ONE
+                        playWhenReady = true
+                        setMediaItem(MediaItem.fromUri(Uri.parse(resolvedUrl)))
+                        prepare()
+                    }
+            }
+
+            DisposableEffect(exoPlayer, lifecycleOwner) {
+                val listener = object : Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        isBuffering = playbackState == Player.STATE_BUFFERING ||
+                            playbackState == Player.STATE_IDLE
+                        if (playbackState == Player.STATE_READY) {
+                            isBuffering = false
+                            errorDetail = null
+                        }
+                    }
+
+                    override fun onPlayerError(error: PlaybackException) {
+                        isBuffering = false
+                        errorDetail = error.errorCodeName.replace("ERROR_CODE_", "").replace('_', ' ')
+                    }
+                }
+                val lifecycleObserver = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_PAUSE,
+                        Lifecycle.Event.ON_STOP -> exoPlayer.pause()
+                        else -> Unit
+                    }
+                }
+                exoPlayer.addListener(listener)
+                lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+                    exoPlayer.removeListener(listener)
+                    exoPlayer.release()
+                }
+            }
+
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        useController = true
+                        controllerAutoShow = true
+                        controllerShowTimeoutMs = 3000
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                        player = exoPlayer
+                    }
+                },
+                update = { view ->
+                    if (view.player !== exoPlayer) {
+                        view.player = exoPlayer
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            if (isBuffering) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(40.dp)
+                )
             }
         }
     }

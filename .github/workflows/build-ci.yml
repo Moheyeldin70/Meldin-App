@@ -51,9 +51,23 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          decode_b64() {
+            local var_name="$1"
+            local raw="$2"
+            local out_file="$3"
+            local clean
+            clean="$(printf '%s' "$raw" | sed 's/^\xef\xbb\xbf//' | tr -d '[:space:]"' | tr -d "'" | sed 's/^data:[^;]*;base64,//' | tr '_-' '/+')"
+            local rem=$(( ${#clean} % 4 ))
+            if [ "$rem" -eq 2 ]; then clean="${clean}=="; elif [ "$rem" -eq 3 ]; then clean="${clean}="; fi
+            if ! printf '%s' "$clean" | base64 -d > "$out_file" 2>/dev/null || [ ! -s "$out_file" ]; then
+              echo "::error::Secret $var_name is not valid Base64 (length=${#clean}, rem=$rem). Re-encode the .keystore/.jks file with: base64 -w 0 <file> (Linux) or [Convert]::ToBase64String([IO.File]::ReadAllBytes('<file>')) (PowerShell) and paste the entire single line."
+              return 1
+            fi
+          }
+
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "Using DEBUG_KEYSTORE_BASE64 secret for debug signing."
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+            echo "Decoding DEBUG_KEYSTORE_BASE64 secret for debug signing..."
+            decode_b64 "DEBUG_KEYSTORE_BASE64" "$DEBUG_KEYSTORE_BASE64" debug.keystore
           elif [ -f debug.keystore.base64 ]; then
             echo "Using repository debug.keystore.base64 for debug signing."
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore

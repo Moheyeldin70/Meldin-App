@@ -75,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.media.MediaUploadHelper
 import com.example.data.model.ContentType
 import com.example.data.model.Post
 import com.example.data.model.PrivateItem
@@ -696,7 +697,24 @@ fun ContentEditorDialog(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            mediaUrl = uri.toString()
+            scope.launch {
+                isCompressingImage = true
+                val meta = MediaUploadHelper.extractVideoMetadata(context, uri)
+                if (meta.durationSeconds > 0L) {
+                    durationStr = meta.durationSeconds.toString()
+                }
+                if (thumbnailUrl.isBlank() && meta.thumbnailDataUri != null) {
+                    thumbnailUrl = meta.thumbnailDataUri
+                }
+                val persisted = MediaUploadHelper.copyMediaToInternalStorage(
+                    context = context,
+                    uri = uri,
+                    subDir = "private_media",
+                    fallbackExtension = "mp4"
+                )
+                isCompressingImage = false
+                mediaUrl = (persisted ?: uri).toString()
+            }
         }
     }
 
@@ -874,12 +892,13 @@ fun ContentEditorDialog(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                 )
                             },
+                            enabled = !isCompressingImage,
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Filled.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = strings.pickVideoFromGallery,
+                                text = if (isCompressingImage) strings.loading else strings.pickVideoFromGallery,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
