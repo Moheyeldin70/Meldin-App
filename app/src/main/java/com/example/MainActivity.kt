@@ -1,9 +1,16 @@
 package com.example
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -124,6 +131,8 @@ import com.example.ui.components.NotificationsDialog
 import com.example.ui.components.PostDetailDialog
 import com.example.ui.components.PublishScreen
 import com.example.ui.components.VerificationCenterDialog
+import com.example.ui.components.parsePostIdFromDeepLink
+import com.example.ui.components.resolveCountryCodeCoarse
 import com.example.ui.theme.MeldinTheme
 import com.example.ui.theme.ThemePreference
 import com.example.ui.viewmodel.MeldinViewModel
@@ -151,18 +160,35 @@ private data class BottomNavItem(
 )
 
 class MainActivity : ComponentActivity() {
+    private val pendingDeepLinkPostId = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         MeldinNotifications.ensureChannels(this)
+        pendingDeepLinkPostId.value = parsePostIdFromDeepLink(intent)
         setContent {
-            MeldinRoot()
+            MeldinRoot(
+                pendingDeepLinkPostId = pendingDeepLinkPostId.value,
+                onDeepLinkConsumed = { pendingDeepLinkPostId.value = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        parsePostIdFromDeepLink(intent)?.let { postId ->
+            pendingDeepLinkPostId.value = postId
         }
     }
 }
 
 @Composable
-fun MeldinRoot() {
+fun MeldinRoot(
+    pendingDeepLinkPostId: String? = null,
+    onDeepLinkConsumed: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefsManager = remember(context) { PreferencesManager(context.applicationContext) }
@@ -172,6 +198,7 @@ fun MeldinRoot() {
     val countryCode by prefsManager.countryCode.collectAsStateWithLifecycle("")
     val locationDiscoveryEnabled by prefsManager.locationDiscoveryEnabled.collectAsStateWithLifecycle(false)
     val userInterests by prefsManager.userInterests.collectAsStateWithLifecycle(emptySet())
+    val initialPermissionsRequested by prefsManager.initialPermissionsRequested.collectAsStateWithLifecycle(null)
 
     val strings = remember(languageCode) { getStringsForLanguage(languageCode) }
     val isRtl = remember(languageCode) {
@@ -179,6 +206,53 @@ fun MeldinRoot() {
     }
 
     var showSplash by rememberSaveable { mutableStateOf(true) }
+
+    val initialPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val locationGranted = results[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        if (locationGranted) {
+            scope.launch {
+                prefsManager.setLocationDiscoveryEnabled(true)
+                val detected = resolveCountryCodeCoarse(context)
+                if (!detected.isNullOrBlank()) {
+                    prefsManager.setCountryCode(detected)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(showSplash, initialPermissionsRequested) {
+        if (!showSplash && initialPermissionsRequested == false) {
+            prefsManager.setInitialPermissionsRequested(true)
+            val toRequest = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                if (ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                }
+            }
+            if (toRequest.isNotEmpty()) {
+                runCatching {
+                    initialPermissionsLauncher.launch(toRequest.toTypedArray())
+                }
+            }
+        }
+    }
 
     val isFirebaseReady = remember(context) {
         FirebaseApp.getApps(context).isNotEmpty() || runCatching {
@@ -207,6 +281,8 @@ fun MeldinRoot() {
                         countryCode = countryCode,
                         locationDiscoveryEnabled = locationDiscoveryEnabled,
                         userInterests = userInterests,
+                        pendingDeepLinkPostId = pendingDeepLinkPostId,
+                        onDeepLinkConsumed = onDeepLinkConsumed,
                         onChangeTheme = { pref -> scope.launch { prefsManager.setThemePreference(pref) } },
                         onSelectLanguage = { code -> scope.launch { prefsManager.setLanguageCode(code) } },
                         onSelectCountry = { code -> scope.launch { prefsManager.setCountryCode(code) } },
@@ -225,6 +301,8 @@ private fun MeldinAuthenticatedHost(
     countryCode: String,
     locationDiscoveryEnabled: Boolean,
     userInterests: Set<String>,
+    pendingDeepLinkPostId: String?,
+    onDeepLinkConsumed: () -> Unit,
     onChangeTheme: (ThemePreference) -> Unit,
     onSelectLanguage: (String) -> Unit,
     onSelectCountry: (String) -> Unit,
@@ -292,6 +370,8 @@ private fun MeldinAuthenticatedHost(
                 selectedCountryCode = countryCode,
                 locationDiscoveryEnabled = locationDiscoveryEnabled,
                 userInterests = userInterests,
+                pendingDeepLinkPostId = pendingDeepLinkPostId,
+                onDeepLinkConsumed = onDeepLinkConsumed,
                 onChangeTheme = onChangeTheme,
                 onSelectLanguage = onSelectLanguage,
                 onSelectCountry = onSelectCountry,
@@ -352,6 +432,8 @@ private fun AuthenticatedMeldinShell(
     selectedCountryCode: String,
     locationDiscoveryEnabled: Boolean,
     userInterests: Set<String>,
+    pendingDeepLinkPostId: String?,
+    onDeepLinkConsumed: () -> Unit,
     onChangeTheme: (ThemePreference) -> Unit,
     onSelectLanguage: (String) -> Unit,
     onSelectCountry: (String) -> Unit,
@@ -436,6 +518,13 @@ private fun AuthenticatedMeldinShell(
         actionMessage?.takeIf { it.isNotBlank() }?.let {
             snackbarHostState.showSnackbar(it)
             viewModel.clearActionMessage()
+        }
+    }
+
+    LaunchedEffect(pendingDeepLinkPostId) {
+        if (!pendingDeepLinkPostId.isNullOrBlank()) {
+            viewModel.openPost(pendingDeepLinkPostId)
+            onDeepLinkConsumed()
         }
     }
 

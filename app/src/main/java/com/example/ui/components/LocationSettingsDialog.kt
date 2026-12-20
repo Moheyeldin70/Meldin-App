@@ -49,7 +49,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @SuppressLint("MissingPermission")
-private suspend fun resolveCountryCodeCoarse(context: Context): String? = withContext(Dispatchers.IO) {
+internal suspend fun resolveCountryCodeCoarse(context: Context): String? = withContext(Dispatchers.IO) {
     try {
         val granted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.ACCESS_COARSE_LOCATION

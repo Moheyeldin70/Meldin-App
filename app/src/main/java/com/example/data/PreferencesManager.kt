@@ -24,6 +24,7 @@ class PreferencesManager(private val context: Context) {
         val COUNTRY_CODE = stringPreferencesKey("country_code")
         val LOCATION_DISCOVERY_ENABLED = booleanPreferencesKey("location_discovery_enabled")
         val USER_INTERESTS = stringSetPreferencesKey("user_interests")
+        val INITIAL_PERMISSIONS_REQUESTED = booleanPreferencesKey("initial_permissions_requested")
     }
 
     val themePreference: Flow<ThemePreference> = context.dataStore.data.map { prefs ->
@@ -45,6 +46,10 @@ class PreferencesManager(private val context: Context) {
 
     val userInterests: Flow<Set<String>> = context.dataStore.data.map { prefs ->
         prefs[Keys.USER_INTERESTS] ?: emptySet()
+    }
+
+    val initialPermissionsRequested: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.INITIAL_PERMISSIONS_REQUESTED] ?: false
     }
 
     suspend fun setThemePreference(preference: ThemePreference) {
@@ -74,6 +79,12 @@ class PreferencesManager(private val context: Context) {
     suspend fun setUserInterests(interests: Set<String>) {
         context.dataStore.edit { prefs ->
             prefs[Keys.USER_INTERESTS] = interests
+        }
+    }
+
+    suspend fun setInitialPermissionsRequested(requested: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.INITIAL_PERMISSIONS_REQUESTED] = requested
         }
     }
 

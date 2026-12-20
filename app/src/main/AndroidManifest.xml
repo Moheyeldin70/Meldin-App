@@ -19,12 +19,42 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:label="@string/app_name"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Supported HTTPS App Links (Open supported links) -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="gen-lang-client-0262354371.firebaseapp.com"
+                    android:pathPrefix="/post/" />
+                <data
+                    android:scheme="https"
+                    android:host="gen-lang-client-0262354371.web.app"
+                    android:pathPrefix="/post/" />
+                <data
+                    android:scheme="https"
+                    android:host="meldin.app"
+                    android:pathPrefix="/post/" />
+            </intent-filter>
+
+            <!-- Direct custom scheme fallback: meldin://post/<postId> -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="meldin"
+                    android:host="post" />
             </intent-filter>
         </activity>
 

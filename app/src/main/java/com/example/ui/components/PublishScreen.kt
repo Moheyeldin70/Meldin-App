@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -180,6 +181,7 @@ fun PublishScreen(
     var countryExpanded by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
     var showPreview by remember { mutableStateOf(false) }
+    var previewPhotoUrl by remember { mutableStateOf<String?>(null) }
     var isUploadingMedia by remember { mutableStateOf(false) }
     var uploadProgress by remember { mutableFloatStateOf(0f) }
     var uploadStatusMessage by remember { mutableStateOf<String?>(null) }
@@ -750,13 +752,15 @@ fun PublishScreen(
                                 .clip(RoundedCornerShape(14.dp))
                         )
                     } else if (thumbnailUrl.isNotBlank() || (contentType == ContentType.IMAGE && mediaUrl.isNotBlank())) {
+                        val imgPreview = thumbnailUrl.ifBlank { mediaUrl }
                         MeldinImage(
-                            url = thumbnailUrl.ifBlank { mediaUrl },
+                            url = imgPreview,
                             contentDescription = strings.preview,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(160.dp)
+                                .height(180.dp)
                                 .clip(RoundedCornerShape(14.dp))
+                                .clickable { previewPhotoUrl = imgPreview }
                         )
                     }
 
@@ -1061,6 +1065,14 @@ fun PublishScreen(
             confirmButton = {
                 TextButton(onClick = { showPreview = false }) { Text(strings.close) }
             }
+        )
+    }
+
+    previewPhotoUrl?.let { targetUrl ->
+        FullScreenPhotoViewerDialog(
+            imageUrl = targetUrl,
+            title = title,
+            onDismiss = { previewPhotoUrl = null }
         )
     }
 }

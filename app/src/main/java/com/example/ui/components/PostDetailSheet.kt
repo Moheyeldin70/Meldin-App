@@ -32,12 +32,15 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbDownOffAlt
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.ThumbUpOffAlt
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -100,6 +103,7 @@ fun PostDetailDialog(
     val context = LocalContext.current
     var commentDraft by remember { mutableStateOf("") }
     var showReportDialog by remember { mutableStateOf(false) }
+    var photoViewerUrl by remember { mutableStateOf<String?>(null) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -142,6 +146,14 @@ fun PostDetailDialog(
                                 modifier = Modifier.testTag("report_post_button")
                             ) {
                                 Icon(Icons.Filled.Flag, contentDescription = strings.reportContent)
+                            }
+                            IconButton(
+                                onClick = {
+                                    copyPostLinkToClipboard(context, post)
+                                },
+                                modifier = Modifier.testTag("copy_link_button")
+                            ) {
+                                Icon(Icons.Filled.Link, contentDescription = "Copy link")
                             }
                             IconButton(
                                 onClick = {
@@ -255,29 +267,77 @@ fun PostDetailDialog(
                             }
                         }
                         ContentType.IMAGE -> {
-                            MeldinImage(
-                                url = post.mediaUrl.ifBlank { post.thumbnailUrl },
-                                contentDescription = post.title,
-                                contentScale = ContentScale.Fit,
-                                fallbackType = ContentType.IMAGE,
+                            val imgUrl = post.mediaUrl.ifBlank { post.thumbnailUrl }
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(340.dp)
                                     .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                            )
+                                    .clickable(enabled = imgUrl.isNotBlank()) { photoViewerUrl = imgUrl }
+                                    .testTag("detail_image_open_viewer")
+                            ) {
+                                MeldinImage(
+                                    url = imgUrl,
+                                    contentDescription = post.title,
+                                    contentScale = ContentScale.Fit,
+                                    fallbackType = ContentType.IMAGE,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (imgUrl.isNotBlank()) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.55f),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.OpenInFull,
+                                            contentDescription = "Open photo viewer",
+                                            tint = Color.White,
+                                            modifier = Modifier
+                                                .padding(8.dp)
+                                                .size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                         ContentType.ARTICLE -> {
                             val cover = post.thumbnailUrl.ifBlank { post.mediaUrl }
                             if (cover.isNotBlank()) {
-                                MeldinImage(
-                                    url = cover,
-                                    contentDescription = post.title,
-                                    contentScale = ContentScale.Crop,
-                                    fallbackType = ContentType.ARTICLE,
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(220.dp)
-                                )
+                                        .height(240.dp)
+                                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                        .clickable { photoViewerUrl = cover }
+                                        .testTag("article_cover_open_viewer")
+                                ) {
+                                    MeldinImage(
+                                        url = cover,
+                                        contentDescription = post.title,
+                                        contentScale = ContentScale.Fit,
+                                        fallbackType = ContentType.ARTICLE,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.55f),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.OpenInFull,
+                                            contentDescription = "Open photo viewer",
+                                            tint = Color.White,
+                                            modifier = Modifier
+                                                .padding(8.dp)
+                                                .size(18.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -526,6 +586,16 @@ fun PostDetailDialog(
                 }
             }
         }
+    }
+
+    photoViewerUrl?.let { targetUrl ->
+        FullScreenPhotoViewerDialog(
+            imageUrl = targetUrl,
+            title = post.title,
+            onDismiss = { photoViewerUrl = null },
+            onShare = { sharePostContent(context, post, onSharePost) },
+            onCopyLink = { copyPostLinkToClipboard(context, post) }
+        )
     }
 
     if (showReportDialog) {

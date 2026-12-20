@@ -3,6 +3,8 @@ package com.example.ui.components
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -65,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -509,6 +513,7 @@ private fun PrivateItemDetailDialog(
     onDismiss: () -> Unit
 ) {
     val strings = LocalMeldinStrings.current
+    var photoViewerUrl by remember { mutableStateOf<String?>(null) }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -572,25 +577,69 @@ private fun PrivateItemDetailDialog(
                         }
                     }
                     ContentType.IMAGE -> {
-                        MeldinImage(
-                            url = item.mediaUrl.ifBlank { item.thumbnailUrl },
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Fit,
+                        val imgUrl = item.mediaUrl.ifBlank { item.thumbnailUrl }
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(340.dp)
-                        )
+                                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                .clickable(enabled = imgUrl.isNotBlank()) { photoViewerUrl = imgUrl }
+                        ) {
+                            MeldinImage(
+                                url = imgUrl,
+                                contentDescription = item.title,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            if (imgUrl.isNotBlank()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.55f),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.OpenInFull,
+                                        contentDescription = "Open photo viewer",
+                                        tint = Color.White,
+                                        modifier = Modifier.padding(8.dp).size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                     ContentType.ARTICLE -> {
                         val cover = item.thumbnailUrl.ifBlank { item.mediaUrl }
                         if (cover.isNotBlank()) {
-                            MeldinImage(
-                                url = cover,
-                                contentDescription = item.title,
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(210.dp)
-                            )
+                                    .height(220.dp)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                    .clickable { photoViewerUrl = cover }
+                            ) {
+                                MeldinImage(
+                                    url = cover,
+                                    contentDescription = item.title,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.55f),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.OpenInFull,
+                                        contentDescription = "Open photo viewer",
+                                        tint = Color.White,
+                                        modifier = Modifier.padding(8.dp).size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -626,6 +675,14 @@ private fun PrivateItemDetailDialog(
                 }
             }
         }
+    }
+
+    photoViewerUrl?.let { targetUrl ->
+        FullScreenPhotoViewerDialog(
+            imageUrl = targetUrl,
+            title = item.title,
+            onDismiss = { photoViewerUrl = null }
+        )
     }
 }
 

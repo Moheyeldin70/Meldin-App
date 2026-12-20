@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -8,10 +10,13 @@ import android.net.Uri
 import android.util.Base64
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,45 +27,60 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -554,22 +574,234 @@ fun VerifiedBadgeIcon(
     )
 }
 
+const val MELDIN_APP_LINK_BASE = "https://gen-lang-client-0262354371.firebaseapp.com/post/"
+
+fun buildPostShareLink(postId: String): String {
+    val cleanId = postId.trim()
+    return if (cleanId.isNotEmpty()) "$MELDIN_APP_LINK_BASE${Uri.encode(cleanId)}" else ""
+}
+
+fun parsePostIdFromDeepLink(intent: Intent?): String? {
+    if (intent?.action != Intent.ACTION_VIEW) return null
+    val data = intent.data ?: return null
+    val scheme = data.scheme?.lowercase().orEmpty()
+    val host = data.host?.lowercase().orEmpty()
+    return when {
+        scheme == "meldin" && host == "post" -> {
+            data.pathSegments.firstOrNull()?.takeIf { it.isNotBlank() }
+                ?: data.getQueryParameter("id")?.takeIf { it.isNotBlank() }
+        }
+        (scheme == "https" || scheme == "http") &&
+            host in setOf(
+                "gen-lang-client-0262354371.firebaseapp.com",
+                "gen-lang-client-0262354371.web.app",
+                "meldin.app"
+            ) -> {
+            val segments = data.pathSegments
+            if (segments.size >= 2 && segments[0] == "post") {
+                segments[1].takeIf { it.isNotBlank() }
+            } else null
+        }
+        else -> null
+    }
+}
+
+fun copyPostLinkToClipboard(
+    context: Context,
+    post: Post,
+    onCopied: (() -> Unit)? = null
+) {
+    val link = buildPostShareLink(post.id).ifBlank { post.mediaUrl }
+    if (link.isBlank()) return
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    clipboard?.setPrimaryClip(ClipData.newPlainText(post.title.ifBlank { "Meldin" }, link))
+    Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+    onCopied?.invoke()
+}
+
+@Composable
+fun FullScreenPhotoViewerDialog(
+    imageUrl: String,
+    title: String,
+    onDismiss: () -> Unit,
+    onShare: (() -> Unit)? = null,
+    onCopyLink: (() -> Unit)? = null
+) {
+    val strings = LocalMeldinStrings.current
+    var scale by remember(imageUrl) { mutableFloatStateOf(1f) }
+    var offset by remember(imageUrl) { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .onSizeChanged { containerSize = it }
+                .pointerInput(imageUrl) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (scale > 1.05f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = 2.5f
+                            }
+                        }
+                    )
+                }
+                .pointerInput(imageUrl, containerSize) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val newScale = (scale * zoom).coerceIn(1f, 5f)
+                        scale = newScale
+                        if (newScale <= 1.01f) {
+                            offset = Offset.Zero
+                        } else {
+                            val maxX = (containerSize.width * (newScale - 1f)) / 2f
+                            val maxY = (containerSize.height * (newScale - 1f)) / 2f
+                            offset = Offset(
+                                x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                y = (offset.y + pan.y).coerceIn(-maxY, maxY)
+                            )
+                        }
+                    }
+                }
+                .testTag("photo_viewer_dialog")
+        ) {
+            MeldinImage(
+                url = imageUrl,
+                contentDescription = title,
+                contentScale = ContentScale.Fit,
+                fallbackType = ContentType.IMAGE,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offset.x,
+                        translationY = offset.y
+                    )
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
+                        )
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                    .align(Alignment.TopCenter),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("photo_viewer_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = strings.close,
+                            tint = Color.White
+                        )
+                    }
+                    if (title.isNotBlank()) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (scale > 1.05f) {
+                        IconButton(
+                            onClick = {
+                                scale = 1f
+                                offset = Offset.Zero
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FitScreen,
+                                contentDescription = "Reset zoom",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                    if (onCopyLink != null) {
+                        IconButton(onClick = onCopyLink) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = "Copy link",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                    if (onShare != null) {
+                        IconButton(onClick = onShare) {
+                            Icon(
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = strings.share,
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (scale > 1.05f) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Black.copy(alpha = 0.62f),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 24.dp)
+                ) {
+                    Text(
+                        text = "${"%.1f".format(scale)}x",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
 fun sharePostContent(
     context: Context,
     post: Post,
     onShared: () -> Unit
 ) {
+    val postLink = buildPostShareLink(post.id)
     val shareText = buildString {
-        append(post.title)
-        if (post.description.isNotBlank()) {
-            append("\n")
-            append(post.description)
+        if (post.title.isNotBlank()) {
+            append(post.title)
         }
-        if (post.mediaUrl.startsWith("http")) {
-            append("\n")
+        if (postLink.isNotBlank()) {
+            if (isNotEmpty()) append("\n")
+            append(postLink)
+        } else if (post.mediaUrl.startsWith("http")) {
+            if (isNotEmpty()) append("\n")
             append(post.mediaUrl)
         }
-        append("\n— Meldin")
     }.trim()
     val shareIntent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
